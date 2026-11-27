@@ -304,6 +304,8 @@ Módulo **temporal** (`pagos-temporal.js`) para cobrar por transferencia a un al
 | Banco | `PAGO_TEMP_BANCO` | `PAGO_TEMP_BANCO_UY` |
 
 `PAGO_TEMP_DIAS` = días hasta liberar (igual para los dos países, por defecto 30). Un país sin alias sigue comprando como siempre.
+
+`PAGO_TEMP_HORAS` = horas que tiene el comprador para subir el comprobante (por defecto 48, mínimo 1, máximo 720). Pasado ese plazo el pedido se cancela solo, queda como "cancelado por falta de pago" y el comprador recibe un aviso. El vendedor nunca lo ve. Si NIVAN rechaza un comprobante, el plazo vuelve a empezar desde el rechazo. El servidor revisa cada 10 minutos y también al intentar subir un comprobante tarde. Los pedidos que ya estaban esperando antes de activar esto también vencen, contando desde que se crearon.
 La cuenta que carga el vendedor: en Argentina CVU/CBU de 22 números o alias; en Uruguay alias o número de cuenta (se puede agregar el banco).
 
 Panel para el equipo: **`/admin-pagos.html`** (misma sesión de administradora y clave que el panel de identidades). Ahí se confirman o rechazan los comprobantes (se ve el alias del país donde tenía que llegar la plata) y se marcan los pagos como liberados al vendedor o devueltos al comprador.

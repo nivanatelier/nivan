@@ -728,7 +728,7 @@ function generarTarjetaPedidoNivan(p, modo) {
 
     const tracker = cancelado
         ? `<div class="calificacionPedidoNivan">
-            <strong>🚫 Pedido cancelado${modo === "compra" ? " por el vendedor" : ""}</strong>
+            <strong>🚫 Pedido cancelado${p.cancelacion && p.cancelacion.automatica ? " por falta de pago" : (modo === "compra" ? " por el vendedor" : "")}</strong>
             ${p.cancelacion && p.cancelacion.motivo ? `<p>Motivo: ${escaparHTMLNivan(p.cancelacion.motivo)}</p>` : ""}
             ${p.cancelacion && p.cancelacion.comentario ? `<p>${escaparHTMLNivan(p.cancelacion.comentario)}</p>` : ""}
         </div>`

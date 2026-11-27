@@ -14,6 +14,9 @@
 //   4. Al confirmar: el vendedor recién ahí ve el pedido, recibe un aviso para que cargue su CVU/alias,
 //      y se calcula la fecha de liberación (30 días).
 //   5. Pasada la fecha, NIVAN le transfiere y lo marca como "liberado" en el mismo panel.
+//   6. Si el comprador no sube el comprobante a tiempo (48 horas por defecto, PAGO_TEMP_HORAS), el pedido se cancela solo:
+//      estado "vencido", el pedido queda "cancelado" y el comprador recibe un aviso. El vendedor nunca llegó a verlo.
+//      Lo mismo pasa si NIVAN rechazó el comprobante y el comprador no lo vuelve a subir dentro de ese plazo.
 //
 // Cada país tiene su propia cuenta de NIVAN (Argentina y Uruguay no comparten alias):
 //   Argentina: PAGO_TEMP_ALIAS (obligatoria para activarlo), PAGO_TEMP_CVU, PAGO_TEMP_TITULAR, PAGO_TEMP_BANCO
@@ -28,6 +31,8 @@ const CUENTAS = {
 };
 const ZONA = { AR: 'America/Argentina/Buenos_Aires', UY: 'America/Montevideo' };
 const DIAS_LIBERACION = Math.max(1, Math.min(120, Math.floor(Number(process.env.PAGO_TEMP_DIAS)) || 30));
+const HORAS_VENCIMIENTO = Math.max(1, Math.min(720, Math.floor(Number(process.env.PAGO_TEMP_HORAS)) || 48));
+const CADA_BARRIDO = 10 * 60 * 1000;          // cada cuánto se buscan pedidos vencidos
 const COL = 'pagoTemp';                       // colección en la tabla "conjuntos": claves "cola" (por verificar) y "porLiberar"
 const COL_COMP = 'pagoTempComp';              // comprobantes privados: clave "privados" (valor = id de la imagen) y "de:<id>" (valor = quién la subió)
 const CAMPO = 'pagoTemporal';                 // campo dentro de pedido.datos
@@ -71,6 +76,62 @@ function limpiarCuenta(valor, pais) {
     return REGEX_ALIAS.test(crudo) ? crudo : '';                      // un alias no lleva espacios: no se le juntan las palabras
 }
 
+// ---- Vencimiento de pedidos sin pago ----
+
+// Hasta cuándo puede pagar. Los pedidos viejos (sin "venceEl") se calculan desde que nacieron o desde que se rechazó el comprobante.
+function limitePago(pt) {
+    if (Number(pt.venceEl) > 0) return Number(pt.venceEl);
+    const desde = pt.estado === 'rechazado' ? (pt.resueltoEn || pt.creado) : pt.creado;
+    return (Number(desde) || 0) + HORAS_VENCIMIENTO * 3600000;
+}
+function sinPagar(pt) { return !!pt && (pt.estado === 'esperando' || pt.estado === 'rechazado'); }
+function estaVencido(pt, ahora) { return sinPagar(pt) && limitePago(pt) <= ahora; }
+const MOTIVO_VENCIDO = 'No recibimos el comprobante de pago a tiempo.';
+
+// Cancela todos los pedidos sin pagar de una compra. Devuelve cuántos canceló.
+async function cancelarSinPago(grupo, ahora) {
+    const afectados = grupo.filter(function (f) { return sinPagar(f.datos[CAMPO]) && f.datos.estado === 'pendiente'; });
+    if (!afectados.length) return 0;
+    for (const f of afectados) {
+        f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { estado: 'vencido', vencidoEn: ahora, horasLimite: HORAS_VENCIMIENTO });
+        f.datos.estado = 'cancelado';
+        f.datos.cancelacion = { motivo: MOTIVO_VENCIDO, comentario: '', automatica: true, fecha: ahora };
+        f.datos.historial = (Array.isArray(f.datos.historial) ? f.datos.historial : []).concat([{ estado: 'cancelado', fecha: ahora }]);
+    }
+    await guardarTodos(afectados);
+    const quien = afectados[0].compradorId, numero = afectados[0].datos.numeroPedido || afectados[0].id;
+    await avisar(quien, quien, {
+        tipo: 'pedidoEstado', icono: '⌛', ambito: 'personal', titulo: 'Cancelamos tu pedido sin pagar',
+        texto: 'Pedido ' + numero + ': no recibimos el comprobante de pago en ' + HORAS_VENCIMIENTO + ' horas. Si todavía lo querés, hacé una nueva compra.',
+        pedidoId: afectados[0].id
+    });
+    console.log('[pagos-temporal] vencido sin pago ' + numero);
+    return afectados.length;
+}
+
+// Busca los pedidos que siguen sin pagar pasado el plazo y los cancela. Se puede llamar con una hora de prueba.
+let barriendo = false;
+async function vencerImpagos(ahora) {
+    if (barriendo) return 0;
+    barriendo = true;
+    try {
+        ahora = ahora || Date.now();
+        const numeros = [];
+        (await ctx.db.pedidosPorEstadoPago(['esperando', 'rechazado'])).forEach(function (f) {
+            const n = f.datos && f.datos.numeroPedido;
+            if (n && estaVencido(f.datos[CAMPO], ahora) && numeros.indexOf(n) < 0) numeros.push(n);
+        });
+        let total = 0;
+        for (const n of numeros) {
+            const grupo = await grupoDe(n);                                  // se vuelve a leer: si en el medio subió el comprobante, ya no vence
+            if (grupo.some(function (f) { const pt = f.datos[CAMPO]; return pt && (pt.estado === 'verificando' || pt.estado === 'confirmado'); })) continue;
+            if (!grupo.length || !estaVencido(grupo[0].datos[CAMPO], ahora)) continue;
+            total += await cancelarSinPago(grupo, ahora);
+        }
+        return total;
+    } finally { barriendo = false; }
+}
+
 // ---- Ganchos que usa server.js ----
 
 // Antes de guardar los pedidos nuevos: los deja "esperando pago".
@@ -79,7 +140,8 @@ function preparar(filas) {
     const totalGrupo = filas.reduce(function (a, f) { return a + (Number(f.datos.total) || 0); }, 0);
     filas.forEach(function (f) {
         f.datos.pago = 'Transferencia';
-        f.datos[CAMPO] = { estado: 'esperando', totalGrupo: totalGrupo, creado: Date.now() };
+        const ahora = Date.now();
+        f.datos[CAMPO] = { estado: 'esperando', totalGrupo: totalGrupo, creado: ahora, venceEl: ahora + HORAS_VENCIMIENTO * 3600000 };
     });
 }
 
@@ -174,6 +236,11 @@ function iniciar(contexto) {
     ctx = contexto;
     const RUTAS = ctx.RUTAS, db = ctx.db, error = ctx.error, responder = ctx.responder;
 
+    // Cada tanto se cancelan los pedidos que nunca se pagaron. Un error acá no tiene que tirar el servidor.
+    const barrer = function () { if (activo()) vencerImpagos().catch(function (e) { console.error('[pagos-temporal] error al vencer pedidos:', e && e.message); }); };
+    setTimeout(barrer, 30 * 1000).unref();
+    setInterval(barrer, CADA_BARRIDO).unref();
+
     // Datos de la cuenta de NIVAN donde se paga (los ve cualquiera con sesión).
     RUTAS['GET /api/pagos-temporal/datos'] = async function (req, res) {
         const u = await ctx.usuarioDeSesion(req);
@@ -182,7 +249,7 @@ function iniciar(contexto) {
         // Arriba de todo queda la del país de la cuenta de la persona (lo mismo que antes, para no romper nada).
         const paisCuenta = paisDe(u.pais);
         const paises = { AR: datosPais('AR'), UY: datosPais('UY') };
-        responder(res, 200, Object.assign({ ok: true, pais: paisCuenta, paises: paises, diasLiberacion: DIAS_LIBERACION }, paises[paisCuenta]));
+        responder(res, 200, Object.assign({ ok: true, pais: paisCuenta, paises: paises, diasLiberacion: DIAS_LIBERACION, horasVencimiento: HORAS_VENCIMIENTO }, paises[paisCuenta]));
     };
 
     // El comprador sube la foto del comprobante ("Ya pagué").
@@ -203,6 +270,11 @@ function iniciar(contexto) {
         const grupo = (await grupoDe(numero)).filter(function (f) { return f.compradorId === u.id && f.datos[CAMPO]; });
         if (!grupo.length) return error(res, 404, 'No encontramos ese pedido.');
         const estado = grupo[0].datos[CAMPO].estado;
+        if (estado === 'vencido') return error(res, 409, 'Este pedido se canceló porque no recibimos el pago a tiempo. Hacé una nueva compra.');
+        if (estaVencido(grupo[0].datos[CAMPO], Date.now())) {          // venció hace un rato y el barrido todavía no pasó
+            await cancelarSinPago(await grupoDe(numero), Date.now());
+            return error(res, 409, 'Pasó el plazo para pagar y el pedido se canceló. Hacé una nueva compra.');
+        }
         if (estado === 'verificando') return error(res, 409, 'Ya enviaste el comprobante. Lo estamos verificando.');
         if (estado === 'confirmado') return error(res, 409, 'El pago de este pedido ya está confirmado.');
 
@@ -290,10 +362,10 @@ function iniciar(contexto) {
 
         if (decision === 'rechazar') {
             const motivo = txt(b.motivo, 150) || 'No pudimos verificar el pago.';
-            grupo.forEach(function (f) { f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { estado: 'rechazado', motivo: motivo, resueltoEn: ahora }); });
+            grupo.forEach(function (f) { f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { estado: 'rechazado', motivo: motivo, resueltoEn: ahora, venceEl: ahora + HORAS_VENCIMIENTO * 3600000 }); });
             await guardarTodos(grupo);
             await db.conjuntoQuitar(COL, 'cola', numero);
-            await avisar(quien, quien, { tipo: 'pedidoEstado', icono: '⚠️', ambito: 'personal', titulo: 'No pudimos verificar tu pago', texto: 'Pedido ' + numero + ': ' + motivo + ' Subí de nuevo el comprobante.', pedidoId: grupo[0].id });
+            await avisar(quien, quien, { tipo: 'pedidoEstado', icono: '⚠️', ambito: 'personal', titulo: 'No pudimos verificar tu pago', texto: 'Pedido ' + numero + ': ' + motivo + ' Subí de nuevo el comprobante en las próximas ' + HORAS_VENCIMIENTO + ' horas o el pedido se cancela.', pedidoId: grupo[0].id });
             console.log('[pagos-temporal] rechazado ' + numero);
             return responder(res, 200, { ok: true });
         }
@@ -348,4 +420,4 @@ function iniciar(contexto) {
     };
 }
 
-module.exports = { iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };
+module.exports = { vencerImpagos: vencerImpagos, HORAS_VENCIMIENTO: HORAS_VENCIMIENTO, iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };

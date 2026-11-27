@@ -398,6 +398,11 @@ async function borrarMediosSobrantes(usuarioId, usados) {
 async function pedidoPorId(id) {
     return datos.pedidos.find(function (p) { return p.id === id; }) || null;
 }
+// Pedidos cuyo pago por transferencia está en alguno de esos estados (para vencer los que nunca se pagan). Los más viejos primero.
+async function pedidosPorEstadoPago(estados) {
+    return datos.pedidos.filter(function (p) { const pt = p.datos && p.datos.pagoTemporal; return pt && estados.indexOf(pt.estado) >= 0; })
+        .sort(function (a, b) { return a.creado - b.creado; }).slice(0, 1000);
+}
 async function pedidosDeUsuario(usuarioId, limite) {
     return datos.pedidos.filter(function (p) { return p.compradorId === usuarioId || p.vendedorId === usuarioId; })
         .sort(function (a, b) { return b.creado - a.creado; }).slice(0, limite);
@@ -478,7 +483,7 @@ module.exports = {
     chatPorId: chatPorId, guardarChat: guardarChat, mensajePorId: mensajePorId, agregarMensaje: agregarMensaje, actualizarMensaje: actualizarMensaje,
     chatsDeUsuarioDesde: chatsDeUsuarioDesde, mensajesDeUsuarioDesde: mensajesDeUsuarioDesde,
     reseniasPublicas: reseniasPublicas, reseniasDeUsuarioEn: reseniasDeUsuarioEn, reseniaPorId: reseniaPorId, crearResenia: crearResenia, borrarResenia: borrarResenia,
-    pedidoPorId: pedidoPorId, pedidosDeUsuario: pedidosDeUsuario, crearPedidos: crearPedidos, guardarPedido: guardarPedido,
+    pedidoPorId: pedidoPorId, pedidosDeUsuario: pedidosDeUsuario, pedidosPorEstadoPago: pedidosPorEstadoPago, crearPedidos: crearPedidos, guardarPedido: guardarPedido,
     crearReporte: crearReporte, reportesDeObjetivo: reportesDeObjetivo, contarReportesDeCuenta: contarReportesDeCuenta, cerrarReportes: cerrarReportes,
     usuarioPorIdPublico: usuarioPorIdPublico, fijarBaneo: fijarBaneo, fijarDesactivada: fijarDesactivada, idsBaneados: idsBaneados,
     tamanoBytes: tamanoBytes,
