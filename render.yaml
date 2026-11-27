@@ -52,3 +52,6 @@ services:
         sync: false
       - key: PAGO_TEMP_DIAS
         value: "30"
+      # Horas que tiene el comprador para subir el comprobante antes de que el pedido se cancele solo.
+      - key: PAGO_TEMP_HORAS
+        value: "48"
