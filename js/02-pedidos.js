@@ -833,6 +833,7 @@ function generarTarjetaPedidoNivan(p, modo) {
             <div class="datosPedidoNivan">${datos}</div>
             <div class="totalPedidoNivan"><span>Total</span><span>${simboloMonedaNivan(p.pais)}${formatearDineroNivan(p.total)}</span></div>
             ${calificacionHTML}
+            ${/* PAGOS-TEMPORAL */ typeof bloquePagoTemporalNivan === "function" ? bloquePagoTemporalNivan(p, modo) : ""}
             ${reclamoHTMLNivan(p, modo)}
             ${accion}
             ${botonChat}

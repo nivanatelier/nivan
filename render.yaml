@@ -31,3 +31,14 @@ services:
         sync: false
       - key: CLOUDINARY_URL
         sync: false
+      # PAGOS-TEMPORAL: cuenta de NIVAN donde pagan los compradores (transferencia). Sin PAGO_TEMP_ALIAS el pago temporal queda apagado.
+      - key: PAGO_TEMP_ALIAS
+        sync: false
+      - key: PAGO_TEMP_CVU
+        sync: false
+      - key: PAGO_TEMP_TITULAR
+        sync: false
+      - key: PAGO_TEMP_BANCO
+        sync: false
+      - key: PAGO_TEMP_DIAS
+        value: "30"

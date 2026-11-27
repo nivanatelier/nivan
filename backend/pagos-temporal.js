@@ -1,0 +1,289 @@
+// ==============================
+// NIVAN · PAGOS TEMPORAL (transferencia manual a un alias/CVU único)
+// ==============================
+// TEMPORAL: mientras no haya Mercado Pago u otra pasarela. Para sacarlo:
+//   1. borrar este archivo y prueba-pagos-temporal.js,
+//   2. borrar las líneas marcadas con "PAGOS-TEMPORAL" en server.js,
+//   3. borrar js/42-pagos-temporal.js, admin-pagos.html, admin-pagos.js, css/pagos-temporal.css y sus <script>/<link> en index.html.
+// Los pedidos viejos conservan un campo "pagoTemporal" que ya nadie lee: no rompe nada.
+//
+// Flujo:
+//   1. El comprador compra → el pedido nace con pagoTemporal.estado = "esperando" y ve el alias/CVU de NIVAN.
+//   2. Toca "Ya pagué" y sube la foto del comprobante → estado "verificando".
+//   3. Una persona de NIVAN lo confirma o lo rechaza desde /admin-pagos.html.
+//   4. Al confirmar: el vendedor recién ahí ve el pedido, recibe un aviso para que cargue su CVU/alias,
+//      y se calcula la fecha de liberación (30 días).
+//   5. Pasada la fecha, NIVAN le transfiere y lo marca como "liberado" en el mismo panel.
+//
+// Se activa solo si está la variable PAGO_TEMP_ALIAS. Sin ella, la compra funciona como antes.
+const crypto = require('crypto');
+
+const ALIAS = String(process.env.PAGO_TEMP_ALIAS || '').trim();
+const CVU = String(process.env.PAGO_TEMP_CVU || '').trim();
+const TITULAR = String(process.env.PAGO_TEMP_TITULAR || '').trim();
+const BANCO = String(process.env.PAGO_TEMP_BANCO || '').trim();
+const DIAS_LIBERACION = Math.max(1, Math.min(120, Math.floor(Number(process.env.PAGO_TEMP_DIAS)) || 30));
+const COL = 'pagoTemp';                       // colección en la tabla "conjuntos": claves "cola" (por verificar) y "porLiberar"
+const CAMPO = 'pagoTemporal';                 // campo dentro de pedido.datos
+const REGEX_NUMERO = /^NV-\d{4}-\d{6}$/;
+const REGEX_FOTO = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/;
+const MAX_FOTO = 5 * 1024 * 1024;
+const REGEX_CVU = /^\d{22}$/;
+const REGEX_ALIAS = /^[A-Za-z0-9._\-]{6,40}$/;
+
+let ctx = null;
+
+function activo() { return !!ALIAS; }
+function txt(v, max) { return String(v == null ? '' : v).trim().slice(0, max); }
+function clonar(o) { return JSON.parse(JSON.stringify(o)); }
+function fechaCorta(ms) {
+    try { return new Date(ms).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', year: 'numeric' }); }
+    catch (e) { return new Date(ms).toISOString().slice(0, 10); }
+}
+
+// ---- Ganchos que usa server.js ----
+
+// Antes de guardar los pedidos nuevos: los deja "esperando pago".
+function preparar(filas) {
+    if (!activo()) return;
+    const totalGrupo = filas.reduce(function (a, f) { return a + (Number(f.datos.total) || 0); }, 0);
+    filas.forEach(function (f) {
+        f.datos.pago = 'Transferencia';
+        f.datos[CAMPO] = { estado: 'esperando', totalGrupo: totalGrupo, creado: Date.now() };
+    });
+}
+
+// Lo que ve cada persona de un pedido. Devuelve null si ese pedido todavía no tiene que verlo.
+function vista(fila, usuarioId) {
+    const d = fila.datos || fila;
+    const pt = d && d[CAMPO];
+    if (!pt) return d;
+    const soyComprador = d.compradorId === usuarioId;
+    if (!soyComprador && pt.estado !== 'confirmado') return null;          // el vendedor ve el pedido recién cuando el pago está confirmado
+    const copia = Object.assign({}, d);
+    const p = Object.assign({}, pt);
+    if (soyComprador) delete p.cobro;                                      // el CVU del vendedor no es asunto del comprador
+    else { delete p.comprobante; delete p.motivo; }                        // y el comprobante del comprador no es asunto del vendedor
+    copia[CAMPO] = p;
+    return copia;
+}
+
+// En validarCambioPedido: ¿puede el vendedor tocar el pedido todavía? Devuelve texto de error o ''.
+function bloqueoVendedor(prev, nuevo, soyVendedor, iguales) {
+    const pt = prev[CAMPO];
+    if (!pt || !soyVendedor || pt.estado === 'confirmado') return '';
+    if (prev.estado !== nuevo.estado || !iguales(prev.aceptado, nuevo.aceptado) || !iguales(prev.seguimiento, nuevo.seguimiento)) {
+        return 'El pago de este pedido todavía no está confirmado.';
+    }
+    return '';
+}
+
+// En actualizar: el campo del pago lo maneja solo este módulo. Lo que mande el celular se ignora.
+function conservar(previoDatos, nuevoDatos) {
+    if (previoDatos[CAMPO] !== undefined) nuevoDatos[CAMPO] = previoDatos[CAMPO];
+    else delete nuevoDatos[CAMPO];
+    return nuevoDatos;
+}
+
+// Para limpiarMedios: el comprobante vive en el pedido, así que ya queda protegido porque limpiarMedios mira los pedidos.
+const CAMPO_PAGO = CAMPO;
+
+// ---- Utilidades internas ----
+
+// Los pedidos de una misma compra: NV-2026-123456 (un vendedor) o NV-2026-123456-1, -2... (varios vendedores).
+async function grupoDe(numero) {
+    const db = ctx.db;
+    const unico = await db.pedidoPorId(numero);
+    if (unico) return [unico];
+    const lista = [];
+    for (let i = 1; i <= 50; i++) {
+        const p = await db.pedidoPorId(numero + '-' + i);
+        if (!p) break;
+        lista.push(p);
+    }
+    return lista;
+}
+async function guardarTodos(filas) {
+    const ahora = Date.now();
+    for (const f of filas) { f.actualizado = ahora; await ctx.db.guardarPedido(f); }
+}
+async function avisar(para, de, datos) {
+    const id = 'pt' + crypto.randomBytes(8).toString('hex');
+    const base = { icono: '🔔', texto: '', productoId: null, pedidoId: null, chatId: null, usuarioId: null, cuponCodigo: null, ambito: null, cuenta: null, pais: null, fecha: Date.now() };
+    await ctx.db.guardarNotificacion({ para: para, id: id, de: de, dedupe: null, datos: Object.assign(base, datos), recibida: ctx.marcaAviso() });
+    ctx.avisarPush(para, datos.titulo, datos.texto, (datos.tipo || 'pago') + ':' + (datos.pedidoId || ''));
+}
+async function leerLista(clave) {
+    const filas = await ctx.db.conjuntoLeer(COL);
+    return filas.filter(function (f) { return f.clave === clave; }).map(function (f) { return f.valor; });
+}
+function resumenItems(filas) {
+    const out = [];
+    filas.forEach(function (f) { (f.datos.items || []).forEach(function (it) { out.push((Number(it.cantidad) > 1 ? it.cantidad + ' × ' : '') + it.nombre); }); });
+    return out.slice(0, 20);
+}
+
+// ---- Rutas ----
+function iniciar(contexto) {
+    ctx = contexto;
+    const RUTAS = ctx.RUTAS, db = ctx.db, error = ctx.error, responder = ctx.responder;
+
+    // Datos de la cuenta de NIVAN donde se paga (los ve cualquiera con sesión).
+    RUTAS['GET /api/pagos-temporal/datos'] = async function (req, res) {
+        const u = await ctx.usuarioDeSesion(req);
+        if (!u) return error(res, 401, 'No iniciaste sesión.');
+        responder(res, 200, { ok: true, activo: activo(), alias: ALIAS, cvu: CVU, titular: TITULAR, banco: BANCO, diasLiberacion: DIAS_LIBERACION });
+    };
+
+    // El comprador sube la foto del comprobante ("Ya pagué").
+    RUTAS['POST /api/pagos-temporal/comprobante'] = async function (req, res) {
+        const u = await ctx.usuarioDeSesion(req);
+        if (!u) return error(res, 401, 'No iniciaste sesión.');
+        if (!activo()) return error(res, 503, 'El pago por transferencia no está disponible.');
+        const espera = ctx.seg.limitar('ptcomp:' + u.id, 12, 3600 * 1000);
+        if (espera) return error(res, 429, 'Enviaste muchos comprobantes. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
+        const b = await ctx.leerJSON(req, 8 * 1024 * 1024);
+        const numero = txt(b.numeroPedido, 40);
+        if (!REGEX_NUMERO.test(numero)) return error(res, 400, 'Número de pedido inválido.');
+        const m = typeof b.foto === 'string' ? REGEX_FOTO.exec(b.foto) : null;
+        if (!m) return error(res, 400, 'La foto del comprobante tiene que ser una imagen (JPG, PNG o WebP).');
+        const bytes = Buffer.from(m[2], 'base64');
+        if (!bytes.length || bytes.length > MAX_FOTO) return error(res, 400, 'La foto es demasiado grande (máximo 5 MB).');
+
+        const grupo = (await grupoDe(numero)).filter(function (f) { return f.compradorId === u.id && f.datos[CAMPO]; });
+        if (!grupo.length) return error(res, 404, 'No encontramos ese pedido.');
+        const estado = grupo[0].datos[CAMPO].estado;
+        if (estado === 'verificando') return error(res, 409, 'Ya enviaste el comprobante. Lo estamos verificando.');
+        if (estado === 'confirmado') return error(res, 409, 'El pago de este pedido ya está confirmado.');
+
+        if (await ctx.almacenLleno()) return error(res, 507, 'Por ahora no se pueden subir más fotos. Probá de nuevo más tarde.');
+        const id = crypto.randomBytes(12).toString('hex');
+        await db.guardarMedio({ id: id, usuarioId: u.id, tipo: m[1], b64: m[2], creado: Date.now() });   // siempre en la base (no en la nube): es un dato financiero
+        const url = '/api/medio/' + id;
+        const ahora = Date.now();
+        grupo.forEach(function (f) {
+            f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { estado: 'verificando', comprobante: url, comprobanteEn: ahora, motivo: '' });
+        });
+        await guardarTodos(grupo);
+        await db.conjuntoAgregar(COL, 'cola', numero);
+        console.log('[pagos-temporal] comprobante de ' + u.email + ' para ' + numero);
+        responder(res, 200, { ok: true, pedidos: grupo.map(function (f) { return vista(f, u.id); }) });
+    };
+
+    // El vendedor carga su CVU o alias para cobrar.
+    RUTAS['POST /api/pagos-temporal/cobro'] = async function (req, res) {
+        const u = await ctx.usuarioDeSesion(req);
+        if (!u) return error(res, 401, 'No iniciaste sesión.');
+        const espera = ctx.seg.limitar('ptcobro:' + u.id, 30, 3600 * 1000);
+        if (espera) return error(res, 429, 'Demasiados intentos. Probá de nuevo más tarde.');
+        const b = await ctx.leerJSON(req, 10 * 1024);
+        const f = await db.pedidoPorId(txt(b.pedidoId, 60));
+        if (!f || !f.vendedorId || f.vendedorId !== u.id || !f.datos[CAMPO]) return error(res, 404, 'No encontramos esa venta.');
+        const pt = f.datos[CAMPO];
+        if (pt.estado !== 'confirmado') return error(res, 409, 'Todavía no confirmamos el pago de esta venta.');
+        if (pt.liberado || pt.devuelto) return error(res, 409, 'Esta venta ya está cerrada.');
+        let cuenta = txt(b.cuenta, 60).replace(/[\s-]/g, '');
+        if (!REGEX_CVU.test(cuenta) && !REGEX_ALIAS.test(cuenta)) return error(res, 400, 'Ingresá un CVU/CBU de 22 números o un alias válido (6 a 40 letras, números, puntos o guiones).');
+        f.datos[CAMPO] = Object.assign({}, pt, { cobro: { cuenta: cuenta, cargado: Date.now() } });
+        await guardarTodos([f]);
+        responder(res, 200, { ok: true, pedido: vista(f, u.id) });
+    };
+
+    // ---- Panel de administración ----
+    RUTAS['POST /api/admin/pagos-temporal/lista'] = async function (req, res) {
+        if (!(await ctx.soloAdmin(req, res))) return;
+        const pendientes = [];
+        for (const numero of await leerLista('cola')) {
+            const grupo = await grupoDe(numero);
+            const verif = grupo.filter(function (f) { return f.datos[CAMPO] && f.datos[CAMPO].estado === 'verificando'; });
+            if (!verif.length) { await db.conjuntoQuitar(COL, 'cola', numero); continue; }
+            const d = verif[0].datos;
+            pendientes.push({
+                numeroPedido: numero, pais: d.pais, total: d[CAMPO].totalGrupo, comprobante: d[CAMPO].comprobante, comprobanteEn: d[CAMPO].comprobanteEn,
+                comprador: { nombre: d.compradorNombre, email: d.compradorEmail, telefono: d.compradorTelefono },
+                vendedores: verif.map(function (f) { return f.datos.vendedorNombre; }), items: resumenItems(verif)
+            });
+        }
+        pendientes.sort(function (a, b) { return a.comprobanteEn - b.comprobanteEn; });
+        const porLiberar = [];
+        for (const id of await leerLista('porLiberar')) {
+            const f = await db.pedidoPorId(id);
+            const pt = f && f.datos[CAMPO];
+            if (!pt || pt.estado !== 'confirmado' || pt.liberado || pt.devuelto) { await db.conjuntoQuitar(COL, 'porLiberar', id); continue; }
+            porLiberar.push({
+                pedidoId: f.id, numeroPedido: f.datos.numeroPedido, pais: f.datos.pais, total: f.datos.total, estadoPedido: f.datos.estado,
+                vendedorNombre: f.datos.vendedorNombre, compradorNombre: f.datos.compradorNombre, liberarEl: pt.liberarEl,
+                cuenta: pt.cobro ? pt.cobro.cuenta : ''
+            });
+        }
+        porLiberar.sort(function (a, b) { return a.liberarEl - b.liberarEl; });
+        responder(res, 200, { ok: true, activo: activo(), pendientes: pendientes, porLiberar: porLiberar, ahora: Date.now() });
+    };
+
+    RUTAS['POST /api/admin/pagos-temporal/resolver'] = async function (req, res) {
+        if (!(await ctx.soloAdmin(req, res))) return;
+        const b = await ctx.leerJSON(req, 10 * 1024);
+        const numero = txt(b.numeroPedido, 40);
+        const decision = b.decision === 'confirmar' ? 'confirmar' : b.decision === 'rechazar' ? 'rechazar' : '';
+        if (!REGEX_NUMERO.test(numero) || !decision) return error(res, 400, 'Datos inválidos.');
+        const grupo = (await grupoDe(numero)).filter(function (f) { return f.datos[CAMPO] && f.datos[CAMPO].estado === 'verificando'; });
+        if (!grupo.length) return error(res, 409, 'Ese pago ya no está pendiente de verificación.');
+        const ahora = Date.now();
+        const quien = grupo[0].compradorId;
+
+        if (decision === 'rechazar') {
+            const motivo = txt(b.motivo, 150) || 'No pudimos verificar el pago.';
+            grupo.forEach(function (f) { f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { estado: 'rechazado', motivo: motivo, resueltoEn: ahora }); });
+            await guardarTodos(grupo);
+            await db.conjuntoQuitar(COL, 'cola', numero);
+            await avisar(quien, quien, { tipo: 'pedidoEstado', icono: '⚠️', ambito: 'personal', titulo: 'No pudimos verificar tu pago', texto: 'Pedido ' + numero + ': ' + motivo + ' Subí de nuevo el comprobante.', pedidoId: grupo[0].id });
+            console.log('[pagos-temporal] rechazado ' + numero);
+            return responder(res, 200, { ok: true });
+        }
+
+        const liberarEl = ahora + DIAS_LIBERACION * 86400000;
+        for (const f of grupo) {
+            f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { estado: 'confirmado', confirmadoEn: ahora, liberarEl: liberarEl, motivo: '' });
+            f.datos.pago = 'Transferencia';
+        }
+        await guardarTodos(grupo);
+        await db.conjuntoQuitar(COL, 'cola', numero);
+        for (const f of grupo) if (f.vendedorId) await db.conjuntoAgregar(COL, 'porLiberar', f.id);
+        // Al comprador: pago confirmado. A cada vendedor: venta confirmada + que pase su CVU/alias.
+        await avisar(quien, quien, { tipo: 'pedidoEstado', icono: '✅', ambito: 'personal', titulo: 'Pago confirmado', texto: 'Confirmamos el pago de tu pedido ' + numero + '. El vendedor ya puede prepararlo.', pedidoId: grupo[0].id });
+        for (const f of grupo) {
+            if (!f.vendedorId) continue;
+            await avisar(f.vendedorId, quien, {
+                tipo: 'venta', icono: '💰', ambito: 'tienda', titulo: '¡Venta confirmada! Pasanos tu CVU o alias',
+                texto: 'Ya cobramos el pedido ' + f.id + '. Entrá a Mis ventas y cargá tu CVU o alias: por seguridad el dinero se te libera el ' + fechaCorta(liberarEl) + ' y te lo transferimos a esa cuenta.',
+                pedidoId: f.id
+            });
+        }
+        console.log('[pagos-temporal] confirmado ' + numero + ', liberación ' + fechaCorta(liberarEl));
+        responder(res, 200, { ok: true, liberarEl: liberarEl });
+    };
+
+    // "liberado" = ya le transferimos al vendedor. "devuelto" = le devolvimos el dinero al comprador (por ejemplo si se canceló).
+    RUTAS['POST /api/admin/pagos-temporal/cerrar'] = async function (req, res) {
+        if (!(await ctx.soloAdmin(req, res))) return;
+        const b = await ctx.leerJSON(req, 10 * 1024);
+        const accion = b.accion === 'liberado' ? 'liberado' : b.accion === 'devuelto' ? 'devuelto' : '';
+        const f = await db.pedidoPorId(txt(b.pedidoId, 60));
+        const pt = f && f.datos[CAMPO];
+        if (!accion || !pt || pt.estado !== 'confirmado') return error(res, 404, 'No encontramos ese pago.');
+        if (pt.liberado || pt.devuelto) return error(res, 409, 'Ese pago ya está cerrado.');
+        const ahora = Date.now();
+        f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? { liberado: true, liberadoEn: ahora } : { devuelto: true, devueltoEn: ahora });
+        await guardarTodos([f]);
+        await db.conjuntoQuitar(COL, 'porLiberar', f.id);
+        if (accion === 'liberado' && f.vendedorId) {
+            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos el pago del pedido ' + f.id + ' a tu cuenta.', pedidoId: f.id });
+        } else if (accion === 'devuelto') {
+            await avisar(f.compradorId, f.compradorId, { tipo: 'pedidoEstado', icono: '↩️', ambito: 'personal', titulo: 'Te devolvimos el dinero', texto: 'Te devolvimos el pago del pedido ' + f.id + '.', pedidoId: f.id });
+        }
+        console.log('[pagos-temporal] ' + accion + ' ' + f.id);
+        responder(res, 200, { ok: true });
+    };
+}
+
+module.exports = { iniciar: iniciar, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };

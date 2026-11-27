@@ -1,0 +1,14 @@
+/* PAGOS-TEMPORAL: pantallas del pago por transferencia (se borra junto con js/42-pagos-temporal.js) */
+.pagoTempNivan { margin-top: 12px; padding: 12px; border-radius: 10px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.18); font-size: 13px; color: #fff; text-align: left; }
+.pagoTempNivan > strong { display: block; margin-bottom: 6px; font-size: 14px; }
+.pagoTempNivan p { margin: 6px 0; color: #e6e8ea; line-height: 1.4; }
+.pagoTempNivan.verificando { border-color: #f5b942; }
+.pagoTempNivan.confirmado { border-color: #4cd08a; }
+.pagoTempNivan .rechazoPagoTempNivan { color: #ffb3b3; font-weight: bold; }
+.notaPagoTempNivan { display: block; margin-top: 6px; font-size: 12px; color: #c9ced2; line-height: 1.4; }
+.filaPagoTempNivan { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,.35); }
+.filaPagoTempNivan span { flex-shrink: 0; font-size: 11px; color: #c9ced2; text-transform: uppercase; }
+.filaPagoTempNivan b { flex: 1; min-width: 0; font-size: 14px; word-break: break-all; }
+.filaPagoTempNivan button { flex-shrink: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.4); background: transparent; color: #fff; font-size: 12px; font-weight: bold; cursor: pointer; }
+.campoCobroTempNivan { width: 100%; margin-top: 8px; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #111; color: #fff; font-size: 14px; box-sizing: border-box; }
+.pagoTempNivan .accionPedidoNivan:disabled { opacity: .6; cursor: default; }

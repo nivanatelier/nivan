@@ -1560,7 +1560,8 @@ document.getElementById("confirmarCompraBtn").addEventListener("click", async fu
         return `<li>${escaparHTMLNivan(producto.nombre)}${cantidad > 1 ? " × " + cantidad : ""} — ${simboloMonedaNivan()}${formatearDineroNivan(unitario * cantidad)}</li>`;
     }).join("");
 
-    const estadoPago = pago === "Mercado Pago" ? "⏳ Pendiente de pago" : "⏳ Pendiente de confirmación";
+    const pagoTemp = !!(pedidosCreados[0] && pedidosCreados[0].pagoTemporal);   // PAGOS-TEMPORAL
+    const estadoPago = (pago === "Mercado Pago" || pagoTemp) ? "⏳ Pendiente de pago" : "⏳ Pendiente de confirmación";
 
     document.getElementById("pedidoExitoso").innerHTML = `
         <div class="comprobanteNivan">
@@ -1588,11 +1589,12 @@ document.getElementById("confirmarCompraBtn").addEventListener("click", async fu
 
     document.getElementById("pedidoExitoso").style.display = "block";
     document.getElementById("confirmarCompraBtn").style.display = "none";
+    if (pagoTemp && typeof agregarPagoTemporalAlComprobanteNivan === "function") agregarPagoTemporalAlComprobanteNivan(numeroPedido);   // PAGOS-TEMPORAL
 
     // Historial de pedidos (Mis compras / Mis ventas): un pedido por vendedor, ya guardado por el servidor.
 
     // La compra queda escrita en el chat entre comprador y vendedor.
-    pedidosCreados.forEach(function(pedidoCreado) {
+    if (!pagoTemp) pedidosCreados.forEach(function(pedidoCreado) {   // PAGOS-TEMPORAL: con pago por transferencia se escribe cuando se confirma el pago
         try { registrarCompraEnChatNivan(pedidoCreado); } catch (e) {}
     });
 
@@ -1626,6 +1628,7 @@ document.getElementById("confirmarCompraBtn").addEventListener("click", async fu
 
     const vendedoresAvisados = [];
     carrito.forEach(function(item) {
+        if (pagoTemp) return;   // PAGOS-TEMPORAL: al vendedor le avisa el servidor cuando se confirma el pago
         if (!item.vendedorId || vendedoresAvisados.includes(item.vendedorId)) return;
         if (usuarioActual && item.vendedorId === usuarioActual.id) return;
 

@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const db = require('./db');
 const seg = require('./seguridad');
+const pagosTemp = require('./pagos-temporal');   // PAGOS-TEMPORAL
 const push = require('./push');
 
 const PORT = +process.env.PORT || 3000;
@@ -1185,6 +1186,7 @@ async function limpiarMedios(usuarioId) {
     todas.forEach(function (p) { idsDeMedios(p).forEach(function (i) { usados.push(i); }); });
     const dueno = await db.usuarioPorId(usuarioId);
     if (dueno && dueno.perfil) idsDeMediosEn(dueno.perfil, usados, 0);     // las fotos del perfil y de sus posts no se borran
+    (await db.pedidosDeUsuario(usuarioId, 500)).forEach(function (f) { idsDeMediosEn(f.datos && f.datos[pagosTemp.CAMPO], usados, 0); });   // PAGOS-TEMPORAL: los comprobantes de pago no se borran
     borrarQuitadosDeNube(await db.borrarMediosSobrantes(usuarioId, usados));
 }
 
@@ -1384,6 +1386,7 @@ RUTAS['POST /api/pedidos/crear'] = async function (req, res) {
         if (!(await db.cuponUsar(cuponAplicado.id))) return error(res, 409, 'Ese cupón se agotó recién. Quitalo del carrito y volvé a intentar.');
         cuponGastado = cuponAplicado.id;
     }
+    pagosTemp.preparar(filas);   // PAGOS-TEMPORAL: el pedido nace "esperando pago"
     try {
         await db.crearPedidos(filas);
     } catch (e) {
@@ -1397,7 +1400,7 @@ RUTAS['GET /api/pedidos'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
     if (!u) return error(res, 401, 'No iniciaste sesión.');
     const filas = await db.pedidosDeUsuario(u.id, 500);
-    responder(res, 200, { ok: true, pedidos: filas.map(function (f) { return f.datos; }) });
+    responder(res, 200, { ok: true, pedidos: filas.map(function (f) { return pagosTemp.vista(f, u.id); }).filter(Boolean) });   // PAGOS-TEMPORAL
 };
 
 // Devuelve un texto con el motivo si el cambio no está permitido, o '' si está bien.
@@ -1410,12 +1413,15 @@ function validarCambioPedido(prev, nuevo, u) {
     // Todo lo que no sea estado, seguimiento o reclamo queda fijo (precios, productos, personas, fechas).
     const claves = new Set(Object.keys(prev).concat(Object.keys(nuevo)));
     for (const k of claves) {
-        if (CAMPOS_EDITABLES_PEDIDO.indexOf(k) >= 0) continue;
+        if (CAMPOS_EDITABLES_PEDIDO.indexOf(k) >= 0 || k === pagosTemp.CAMPO) continue;   // PAGOS-TEMPORAL: ese campo lo maneja solo el servidor
         if (!iguales(prev[k], nuevo[k])) return 'No se puede cambiar "' + k + '" de un pedido.';
     }
 
     const h0 = Array.isArray(prev.historial) ? prev.historial : [], h1 = nuevo.historial;
     if (!Array.isArray(h1) || h1.length < h0.length || h1.length - h0.length > 3 || !iguales(h1.slice(0, h0.length), h0)) return 'El historial de un pedido solo se puede ampliar.';
+
+    const sinPago = pagosTemp.bloqueoVendedor(prev, nuevo, soyVendedor, iguales);   // PAGOS-TEMPORAL
+    if (sinPago) return sinPago;
 
     // Estado
     const e0 = prev.estado, e1 = nuevo.estado;
@@ -1481,10 +1487,10 @@ RUTAS['POST /api/pedidos/actualizar'] = async function (req, res) {
     if (!previa) return error(res, 404, 'Ese pedido no existe. Los pedidos solo se crean al comprar.');
     const motivo = validarCambioPedido(previa.datos, nuevo, u);
     if (motivo) return error(res, 403, motivo);
-    previa.datos = JSON.parse(JSON.stringify(nuevo));
+    previa.datos = pagosTemp.conservar(previa.datos, JSON.parse(JSON.stringify(nuevo)));   // PAGOS-TEMPORAL
     previa.actualizado = Date.now();
     await db.guardarPedido(previa);
-    responder(res, 200, { ok: true, pedido: previa.datos });
+    responder(res, 200, { ok: true, pedido: pagosTemp.vista(previa, u.id) });   // PAGOS-TEMPORAL
 };
 
 async function servirMedio(req, res, id) {
@@ -2509,6 +2515,9 @@ const servidor = http.createServer(async function (req, res) {
 
 servidor.headersTimeout = 15000;
 servidor.requestTimeout = 30000;
+
+// PAGOS-TEMPORAL
+pagosTemp.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno });
 
 // Se espera a que la base esté lista (en Postgres crea las tablas la primera vez) antes de abrir el puerto.
 db.listo.then(function () {

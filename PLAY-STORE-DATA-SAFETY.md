@@ -90,7 +90,8 @@ público, y comprador/vendedor ven nombre, teléfono y dirección del pedido que
    Se corrió `generar-privacidad.js`, así que `privacidad.html` ya está al día (solo falta el correo, punto 1).
 3. ~~Registros técnicos~~ **Resuelto**: la política ya nombra la IP, el navegador y el dispositivo, igual que el formulario.
 4. **La app carga código desde terceros mientras funciona**: `face-api` y sus modelos desde `cdn.jsdelivr.net`,
-   y fuentes de Google Fonts e imágenes de Imgur. No son "datos que vos recopilás", pero esos sitios ven la IP
-   de quien usa la app. La política ya lo menciona (cláusula 5); a futuro conviene alojarlos en tu propio servidor.
+   y fuentes de Google Fonts. Las imágenes de Imgur ya están alojadas en tu propio proyecto (carpeta `img`).
+   No son "datos que vos recopilás", pero esos sitios ven la IP de quien usa la app. La política ya lo menciona
+   (cláusula 5); a futuro conviene alojar también las fuentes y la librería en tu propio servidor.
 5. Probá `https://TU-URL/.well-known/assetlinks.json` (con la huella SHA-256 de Play App Signing) y
    `https://TU-URL/eliminar-cuenta.html` desde el celular antes de enviar.

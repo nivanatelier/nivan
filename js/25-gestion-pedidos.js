@@ -242,6 +242,7 @@ function tarjetaGestionNivan(p) {
                 ${cancelacion}
             </div>
             <div class="totalPedidoNivan"><span>Total</span><span>${simboloMonedaNivan(p.pais)}${formatearDineroNivan(p.total)}</span></div>
+            ${/* PAGOS-TEMPORAL */ typeof bloquePagoTemporalNivan === "function" ? bloquePagoTemporalNivan(p, "venta") : ""}
             ${accionesGestionNivan(p)}
         </div>
     `;

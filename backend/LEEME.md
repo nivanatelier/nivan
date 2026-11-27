@@ -290,3 +290,21 @@ No usa librerías externas: el servidor firma con VAPID y cifra cada aviso (`bac
 - Una sola foto, máximo 3 MB (la app ya la achica antes de mandarla). Solo JPG, PNG o WebP: SVG, HTML o enlaces se rechazan.
 - Si la clienta no sube foto, el mail sale como siempre. El mail dice "Foto de referencia: adjunta" cuando hay una.
 - Prueba: `node prueba-medida-foto.js` (levanta su propio servidor y un "Brevo" falso).
+
+## Pagos temporal (transferencia manual)
+Módulo **temporal** (`pagos-temporal.js`) para cobrar por transferencia a un alias/CVU único de NIVAN hasta tener Mercado Pago. Todo lo suyo está marcado `PAGOS-TEMPORAL` para sacarlo fácil (ver el encabezado del archivo).
+
+Se activa con la variable `PAGO_TEMP_ALIAS` (opcionales: `PAGO_TEMP_CVU`, `PAGO_TEMP_TITULAR`, `PAGO_TEMP_BANCO`, `PAGO_TEMP_DIAS` = días hasta liberar, por defecto 30). Sin alias, las compras funcionan como siempre.
+
+Flujo: compra → "esperando" → el comprador sube el comprobante → "verificando" → NIVAN confirma o rechaza → si confirma, el vendedor ve el pedido, recibe un aviso para cargar su CVU/alias y queda la fecha de liberación → pasada esa fecha se le transfiere y se marca "liberado".
+
+| Ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /api/pagos-temporal/datos` | cualquiera con sesión | Alias/CVU de NIVAN. |
+| `POST /api/pagos-temporal/comprobante` | comprador | `{numeroPedido, foto}` → pasa a "verificando". |
+| `POST /api/pagos-temporal/cobro` | vendedor | `{pedidoId, cuenta}` CVU (22 números) o alias. |
+| `POST /api/admin/pagos-temporal/lista` | admin | Pendientes de verificar y pagos por liberar. |
+| `POST /api/admin/pagos-temporal/resolver` | admin | `{numeroPedido, decision: confirmar/rechazar, motivo}`. |
+| `POST /api/admin/pagos-temporal/cerrar` | admin | `{pedidoId, accion: liberado/devuelto}`. |
+
+Prueba: `PAGO_TEMP_ALIAS=nivan.pagos ... node server.js` y `node prueba-pagos-temporal.js`.
