@@ -838,7 +838,7 @@ a.etiquetaNivan, a.etiquetaNivan:visited { color:#4DA3FF; -webkit-text-fill-colo
     display: none;
     background:
         linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.55)),
-        url('https://i.imgur.com/OhOfc6t.jpeg') center/cover no-repeat;
+        url('/img/imgur-OhOfc6t.jpeg') center/cover no-repeat;
     color: #fff;
     padding: 30px;
     border-radius: 15px;
@@ -4484,7 +4484,7 @@ a.etiquetaNivan, a.etiquetaNivan:visited { color:#4DA3FF; -webkit-text-fill-colo
     margin: 20px auto 30px;
     overflow: hidden;
     border-radius: 18px;
-    background-image: url("https://i.imgur.com/NwCCvYN.png");
+    background-image: url("/img/imgur-NwCCvYN.png");
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
@@ -4621,7 +4621,7 @@ body.sinHeaderNivan .headerNivan { display: none; }
     height: 90px;
     background: linear-gradient(135deg, #000000, #1c1c1c);
 
-   background-image: url("https://i.imgur.com/SV5cdIH.png");
+   background-image: url("/img/imgur-SV5cdIH.png");
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
@@ -4713,7 +4713,7 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     padding: 35px 20px;
     background-image:
         linear-gradient(rgba(255,255,255,.12), rgba(255,255,255,.12)),
-        url('https://i.imgur.com/nTmAbFQ.jpeg');
+        url('/img/imgur-nTmAbFQ.jpeg');
     background-size: cover;
     background-position: center top;
     background-repeat: no-repeat;

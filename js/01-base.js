@@ -250,7 +250,7 @@
     class="compartirProductoBtn"
     onclick="event.stopPropagation(); compartirProducto(${producto.id})"
 >
-    <img src="https://i.imgur.com/0lomIQh.png" alt="Compartir">
+    <img src="/img/imgur-0lomIQh.png" alt="Compartir">
 </button>
                 <div class="imagenProductoWrap">
                     <img
