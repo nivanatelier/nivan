@@ -294,17 +294,29 @@ No usa librerías externas: el servidor firma con VAPID y cifra cada aviso (`bac
 ## Pagos temporal (transferencia manual)
 Módulo **temporal** (`pagos-temporal.js`) para cobrar por transferencia a un alias/CVU único de NIVAN hasta tener Mercado Pago. Todo lo suyo está marcado `PAGOS-TEMPORAL` para sacarlo fácil (ver el encabezado del archivo).
 
-Se activa con la variable `PAGO_TEMP_ALIAS` (opcionales: `PAGO_TEMP_CVU`, `PAGO_TEMP_TITULAR`, `PAGO_TEMP_BANCO`, `PAGO_TEMP_DIAS` = días hasta liberar, por defecto 30). Sin alias, las compras funcionan como siempre.
+**Cada país tiene su propia cuenta de NIVAN** (se muestra la del país del pedido):
+
+| | Argentina | Uruguay |
+|---|---|---|
+| Alias (activa el país) | `PAGO_TEMP_ALIAS` | `PAGO_TEMP_ALIAS_UY` |
+| CVU / cuenta | `PAGO_TEMP_CVU` | `PAGO_TEMP_CUENTA_UY` |
+| Titular | `PAGO_TEMP_TITULAR` | `PAGO_TEMP_TITULAR_UY` |
+| Banco | `PAGO_TEMP_BANCO` | `PAGO_TEMP_BANCO_UY` |
+
+`PAGO_TEMP_DIAS` = días hasta liberar (igual para los dos países, por defecto 30). Un país sin alias sigue comprando como siempre.
+La cuenta que carga el vendedor: en Argentina CVU/CBU de 22 números o alias; en Uruguay alias o número de cuenta (se puede agregar el banco).
+
+Panel para el equipo: **`/admin-pagos.html`** (misma sesión de administradora y clave que el panel de identidades). Ahí se confirman o rechazan los comprobantes (se ve el alias del país donde tenía que llegar la plata) y se marcan los pagos como liberados al vendedor o devueltos al comprador.
 
 Flujo: compra → "esperando" → el comprador sube el comprobante → "verificando" → NIVAN confirma o rechaza → si confirma, el vendedor ve el pedido, recibe un aviso para cargar su CVU/alias y queda la fecha de liberación → pasada esa fecha se le transfiere y se marca "liberado".
 
 | Ruta | Quién | Qué hace |
 |---|---|---|
-| `GET /api/pagos-temporal/datos` | cualquiera con sesión | Alias/CVU de NIVAN. |
+| `GET /api/pagos-temporal/datos` | cualquiera con sesión | Alias/CVU de NIVAN de cada país (`paises.AR` / `paises.UY`). |
 | `POST /api/pagos-temporal/comprobante` | comprador | `{numeroPedido, foto}` → pasa a "verificando". |
 | `POST /api/pagos-temporal/cobro` | vendedor | `{pedidoId, cuenta}` CVU (22 números) o alias. |
 | `POST /api/admin/pagos-temporal/lista` | admin | Pendientes de verificar y pagos por liberar. |
 | `POST /api/admin/pagos-temporal/resolver` | admin | `{numeroPedido, decision: confirmar/rechazar, motivo}`. |
 | `POST /api/admin/pagos-temporal/cerrar` | admin | `{pedidoId, accion: liberado/devuelto}`. |
 
-Prueba: `PAGO_TEMP_ALIAS=nivan.pagos ... node server.js` y `node prueba-pagos-temporal.js`.
+Prueba: `PAGO_TEMP_ALIAS=nivan.pagos PAGO_TEMP_ALIAS_UY=nivan.uy ... node server.js` y `node prueba-pagos-temporal.js` (ver el encabezado de la prueba).

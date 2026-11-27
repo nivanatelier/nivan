@@ -1,5 +1,5 @@
 // Prueba del flujo de PAGOS TEMPORAL (transferencia manual). Levantá el servidor así:
-//   ADMIN_EMAILS=admin@gmail.com ADMIN_CLAVE=ClaveDelPanel123 PAGO_TEMP_ALIAS=nivan.pagos PAGO_TEMP_CVU=0000003100012345678901 NIVAN_DATOS=/tmp/otra node server.js
+//   ADMIN_EMAILS=admin@gmail.com ADMIN_CLAVE=ClaveDelPanel123 PAGO_TEMP_ALIAS=nivan.pagos PAGO_TEMP_CVU=0000003100012345678901 PAGO_TEMP_ALIAS_UY=nivan.uy PAGO_TEMP_CUENTA_UY=BROU-0012345 NIVAN_DATOS=/tmp/otra node server.js
 // y corré:  ADMIN_CLAVE=ClaveDelPanel123 node prueba-pagos-temporal.js
 const http = require('http');
 const BASE = process.env.BASE || 'http://127.0.0.1:3000';
@@ -40,7 +40,8 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
 
     console.log('\nDatos de la cuenta de pago');
     r = await get('/api/pagos-temporal/datos', comp.c);
-    chequear('devuelve el alias y está activo', r.e === 200 && r.j.activo === true && r.j.alias === 'nivan.pagos' && r.j.diasLiberacion === 30, r.t);
+    chequear('la cuenta de arriba es la del país de la persona (Uruguay) y está activa', r.e === 200 && r.j.activo === true && r.j.alias === 'nivan.uy' && r.j.diasLiberacion === 30, r.t);
+    chequear('trae las dos cuentas, distintas por país', r.j.paises && r.j.paises.AR.alias === 'nivan.pagos' && r.j.paises.UY.alias === 'nivan.uy' && r.j.paises.AR.alias !== r.j.paises.UY.alias, r.t);
     r = await get('/api/pagos-temporal/datos');
     chequear('sin sesión no responde', r.e === 401, r.t);
 
@@ -96,13 +97,15 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     chequear('ahora la vendedora ve el pedido, sin el comprobante', r.j.pedidos.length === 1 && pv.pagoTemporal.estado === 'confirmado' && pv.pagoTemporal.comprobante === undefined, r.t);
     r = await get('/api/notificaciones', vend.c);
     const av = r.j.notificaciones && r.j.notificaciones.find(function (n) { return n.tipo === 'venta'; });
-    chequear('la vendedora recibe el aviso automático pidiendo CVU/alias con la fecha', av && /CVU o alias/.test(av.texto) && /\d\d\/\d\d\/\d{4}/.test(av.texto) && av.pedidoId === numero, r.t);
+    chequear('la vendedora (Uruguay) recibe el aviso automático pidiendo alias o cuenta con la fecha', av && /alias o cuenta bancaria/.test(av.texto) && /\d\d\/\d\d\/\d{4}/.test(av.texto) && av.pedidoId === numero, r.t);
 
     console.log('\nCVU / alias de la vendedora');
     r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: 'abc' }, vend.c);
     chequear('rechaza un alias inválido', r.e === 400, r.t);
     r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: '1234' }, vend.c);
-    chequear('rechaza un CVU incompleto', r.e === 400, r.t);
+    chequear('rechaza una cuenta demasiado corta', r.e === 400, r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: '<b>x</b> cuenta' }, vend.c);
+    chequear('rechaza símbolos raros (<, >)', r.e === 400, r.t);
     r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: 'dora.vende.ropa' }, comp.c);
     chequear('el comprador no puede cargar el cobro', r.e === 404, r.t);
     r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: 'dora.vende.ropa' }, vend.c);
@@ -164,14 +167,111 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idDev, accion: 'devuelto' }, admin);
     chequear('admin puede marcar una devolución al comprador', r.e === 200, r.t);
 
+    console.log('\nArgentina: otra cuenta de NIVAN y otra validación');
+    const idAR = 'ar' + t;
+    r = await post('/api/publicaciones/guardar', { publicacion: { id: idAR, nombre: 'Buzo argentino', precio: 3000, pais: 'AR', medios: [] } }, vend.c);
+    chequear('(preparación) publicación de Argentina', r.e === 200, r.t);
+    r = await post('/api/pedidos/crear', { pais: 'AR', datos: DATOS, items: [{ id: idAR, cantidad: 1, vendedorId: vend.id }] }, comp.c);
+    chequear('compra en Argentina nace esperando pago', r.e === 200 && r.j.pedidos[0].pagoTemporal.estado === 'esperando' && r.j.pedidos[0].pais === 'AR', r.t);
+    const numAR = r.j.numeroPedido, idPedAR = r.j.pedidos[0].id;
+    await post('/api/pagos-temporal/comprobante', { numeroPedido: numAR, foto: PNG }, comp.c);
+    r = await post('/api/admin/pagos-temporal/lista', {}, admin);
+    const pAR = r.j.pendientes.find(function (x) { return x.numeroPedido === numAR; });
+    chequear('el panel muestra la cuenta de Argentina para ese pago', pAR && pAR.pais === 'AR' && pAR.cuentaNivan.alias === 'nivan.pagos' && pAR.cuentaNivan.cvu === '0000003100012345678901', pAR);
+    r = await post('/api/admin/pagos-temporal/resolver', { numeroPedido: numAR, decision: 'confirmar' }, admin);
+    chequear('confirmado', r.e === 200, r.t);
+    r = await get('/api/notificaciones', vend.c);
+    chequear('el aviso al vendedor argentino dice CVU o alias', r.j.notificaciones.some(function (n) { return n.pedidoId === idPedAR && /CVU o alias/.test(n.texto); }), r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: idPedAR, cuenta: 'BROU 0012345' }, vend.c);
+    chequear('Argentina NO acepta una cuenta con espacios y banco', r.e === 400, r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: idPedAR, cuenta: '1234' }, vend.c);
+    chequear('Argentina rechaza un CVU incompleto', r.e === 400, r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: idPedAR, cuenta: 'mi-tienda.ropa' }, vend.c);
+    chequear('un alias con guion se guarda tal cual (no se le saca el guion)', r.e === 200 && r.j.pedido.pagoTemporal.cobro.cuenta === 'mi-tienda.ropa', r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: idPedAR, cuenta: '0000 0031-0001-2345-6789-01' }, vend.c);
+    chequear('un CBU escrito con espacios y guiones se limpia a 22 números', r.e === 200 && r.j.pedido.pagoTemporal.cobro.cuenta === '0000003100012345678901', r.t);
+    // Uruguay: cuenta con banco
+    r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [{ id: idPub, cantidad: 1, vendedorId: vend.id }] }, comp.c);
+    const idUY2 = r.j.pedidos[0].id, numUY2 = r.j.numeroPedido;
+    await post('/api/pagos-temporal/comprobante', { numeroPedido: numUY2, foto: PNG }, comp.c);
+    r = await post('/api/admin/pagos-temporal/lista', {}, admin);
+    const pUY = r.j.pendientes.find(function (x) { return x.numeroPedido === numUY2; });
+    chequear('el panel muestra la cuenta de Uruguay para los pagos de Uruguay', pUY && pUY.pais === 'UY' && pUY.cuentaNivan.alias === 'nivan.uy', pUY);
+    await post('/api/admin/pagos-temporal/resolver', { numeroPedido: numUY2, decision: 'confirmar' }, admin);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: idUY2, cuenta: 'BROU 001234567-00001' }, vend.c);
+    chequear('Uruguay acepta una cuenta con el banco', r.e === 200 && r.j.pedido.pagoTemporal.cobro.cuenta === 'BROU 001234567-00001', r.t);
+
+    console.log('\nPedido cancelado después de pagado');
+    const comprarYConfirmar = async function () {
+        let q = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [{ id: idPub, cantidad: 1, vendedorId: vend.id }] }, comp.c);
+        const nn = q.j.numeroPedido, ii = q.j.pedidos[0].id;
+        await post('/api/pagos-temporal/comprobante', { numeroPedido: nn, foto: PNG }, comp.c);
+        await post('/api/admin/pagos-temporal/resolver', { numeroPedido: nn, decision: 'confirmar' }, admin);
+        return ii;
+    };
+    const idCan = await comprarYConfirmar();
+    let pc = JSON.parse(JSON.stringify((await get('/api/pedidos', vend.c)).j.pedidos.find(function (x) { return x.id === idCan; })));
+    pc.estado = 'cancelado'; pc.cancelacion = { motivo: 'Sin stock', comentario: '', fecha: Date.now() }; pc.historial.push({ estado: 'cancelado', fecha: Date.now() });
+    r = await post('/api/pedidos/actualizar', { pedido: pc }, vend.c);
+    chequear('la vendedora cancela el pedido pagado', r.e === 200 && r.j.pedido.estado === 'cancelado', r.t);
+    r = await post('/api/admin/pagos-temporal/lista', {}, admin);
+    const cl = r.j.porLiberar.find(function (x) { return x.pedidoId === idCan; });
+    chequear('el panel lo marca como cancelado, con el motivo', cl && cl.cancelado === true && cl.motivoCancelacion === 'Sin stock', cl);
+    chequear('y los cancelados salen primero en la lista', r.j.porLiberar[0].cancelado === true, r.j.porLiberar.map(function (x) { return x.cancelado; }));
+    r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idCan, accion: 'liberado' }, admin);
+    chequear('NO se puede liberar al vendedor un pedido cancelado (409)', r.e === 409 && /cancelado/.test(r.j.error), r.t);
+    r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idCan, accion: 'liberado', forzar: true }, admin);
+    chequear('ni siquiera forzando', r.e === 409, r.t);
+    r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idCan, accion: 'devuelto' }, admin);
+    chequear('sí se puede devolver al comprador', r.e === 200, r.t);
+
+    console.log('\nReclamo del comprador antes de liberar');
+    const idRec = await comprarYConfirmar();
+    let pr = JSON.parse(JSON.stringify((await get('/api/pedidos', vend.c)).j.pedidos.find(function (x) { return x.id === idRec; })));
+    pr.aceptado = Date.now(); r = await post('/api/pedidos/actualizar', { pedido: pr }, vend.c);
+    pr = JSON.parse(JSON.stringify(r.j.pedido)); pr.estado = 'enviado'; pr.historial.push({ estado: 'enviado', fecha: Date.now() });
+    r = await post('/api/pedidos/actualizar', { pedido: pr }, vend.c);
+    chequear('(preparación) la vendedora lo envía', r.e === 200 && r.j.pedido.estado === 'enviado', r.t);
+    let pe = JSON.parse(JSON.stringify((await get('/api/pedidos', comp.c)).j.pedidos.find(function (x) { return x.id === idRec; })));
+    pe.estado = 'entregado'; pe.historial.push({ estado: 'entregado', fecha: Date.now() });
+    r = await post('/api/pedidos/actualizar', { pedido: pe }, comp.c);
+    chequear('(preparación) el comprador lo recibe', r.e === 200 && r.j.pedido.estado === 'entregado', r.t);
+    pe = JSON.parse(JSON.stringify(r.j.pedido)); const ahoraR = Date.now();
+    pe.reclamo = { tipo: 'devolucion', motivo: 'Otro motivo', comentario: 'No me quedó', fecha: ahoraR, estado: 'solicitado', respuesta: '', historial: [{ estado: 'solicitado', fecha: ahoraR }] };
+    r = await post('/api/pedidos/actualizar', { pedido: pe }, comp.c);
+    chequear('el comprador hace un reclamo', r.e === 200 && r.j.pedido.reclamo && r.j.pedido.reclamo.estado === 'solicitado', r.t);
+    r = await post('/api/admin/pagos-temporal/lista', {}, admin);
+    const rl = r.j.porLiberar.find(function (x) { return x.pedidoId === idRec; });
+    chequear('el panel muestra el reclamo', rl && rl.reclamo && rl.reclamo.tipo === 'devolucion' && rl.reclamo.estado === 'solicitado' && rl.cancelado === false, rl);
+    r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idRec, accion: 'liberado' }, admin);
+    chequear('liberar con un reclamo abierto pide confirmación explícita (409)', r.e === 409 && /reclamo/.test(r.j.error), r.t);
+    r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idRec, accion: 'liberado', forzar: true }, admin);
+    chequear('con confirmación explícita sí se puede', r.e === 200, r.t);
+
     console.log('\nLos comprobantes no se borran al editar publicaciones');
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [{ id: idPub, cantidad: 1, vendedorId: vend.id }] }, vend2.c);
     const num3 = r.j.numeroPedido;
     await post('/api/pagos-temporal/comprobante', { numeroPedido: num3, foto: PNG }, vend2.c);
     const urlComp = (await post('/api/admin/pagos-temporal/lista', {}, admin)).j.pendientes.find(function (x) { return x.numeroPedido === num3; }).comprobante;
     await post('/api/publicaciones/guardar', { publicacion: { id: 'c' + t, nombre: 'Otra', precio: 10, pais: 'UY', medios: [] } }, vend2.c);
+    r = await pedir('GET', urlComp, undefined, admin);
+    chequear('el comprobante sigue disponible (para el admin) después de guardar otra publicación', r.e === 200, r.e);
+
+    console.log('\nLos comprobantes son privados');
     r = await pedir('GET', urlComp);
-    chequear('el comprobante sigue disponible después de guardar otra publicación', r.e === 200, r.e);
+    chequear('sin sesión no se ve (401)', r.e === 401, r.e);
+    r = await pedir('GET', urlComp, undefined, otro.c);
+    chequear('otra persona con el link exacto tampoco (403)', r.e === 403, r.e);
+    r = await pedir('GET', urlComp, undefined, vend.c);
+    chequear('ni siquiera el vendedor (403)', r.e === 403, r.e);
+    r = await pedir('GET', urlComp, undefined, vend2.c);
+    chequear('quien lo subió sí lo ve', r.e === 200, r.e);
+    r = await pedir('GET', urlComp, undefined, admin);
+    chequear('la administradora (con clave) lo ve', r.e === 200, r.e);
+    await post('/api/admin/salir', {}, admin);
+    r = await pedir('GET', urlComp, undefined, admin);
+    chequear('la administradora con el panel bloqueado no lo ve (423)', r.e === 423, r.e);
+    await post('/api/admin/entrar', { clave: CLAVE }, admin);
 
     console.log(fallos ? '\n' + fallos + ' prueba(s) fallaron.' : '\nTodo bien.');
     process.exit(fallos ? 1 : 0);

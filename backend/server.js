@@ -2496,6 +2496,7 @@ const servidor = http.createServer(async function (req, res) {
         if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.indexOf('/api/medio/') === 0) {
             const m = REGEX_URL_MEDIO.exec(url.pathname);
             if (!m) return error(res, 404, 'No encontrado.');
+            if (await pagosTemp.manejarMedio(req, res, m[1])) return;   // PAGOS-TEMPORAL: los comprobantes de pago no son públicos
             return await servirMedio(req, res, m[1]);
         }
         if (url.pathname.indexOf('/api/') === 0) {
@@ -2517,7 +2518,7 @@ servidor.headersTimeout = 15000;
 servidor.requestTimeout = 30000;
 
 // PAGOS-TEMPORAL
-pagosTemp.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno });
+pagosTemp.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno, cabeceras: CABECERAS_SEGURIDAD });
 
 // Se espera a que la base esté lista (en Postgres crea las tablas la primera vez) antes de abrir el puerto.
 db.listo.then(function () {

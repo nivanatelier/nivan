@@ -31,7 +31,8 @@ services:
         sync: false
       - key: CLOUDINARY_URL
         sync: false
-      # PAGOS-TEMPORAL: cuenta de NIVAN donde pagan los compradores (transferencia). Sin PAGO_TEMP_ALIAS el pago temporal queda apagado.
+      # PAGOS-TEMPORAL: cuenta de NIVAN donde pagan los compradores (transferencia). Cada país tiene su alias: sin PAGO_TEMP_ALIAS (Argentina) o PAGO_TEMP_ALIAS_UY (Uruguay) el pago temporal queda apagado en ese país.
+      # Argentina:
       - key: PAGO_TEMP_ALIAS
         sync: false
       - key: PAGO_TEMP_CVU
@@ -39,6 +40,15 @@ services:
       - key: PAGO_TEMP_TITULAR
         sync: false
       - key: PAGO_TEMP_BANCO
+        sync: false
+      # Uruguay (alias propio; sin PAGO_TEMP_ALIAS_UY, Uruguay sigue comprando como antes):
+      - key: PAGO_TEMP_ALIAS_UY
+        sync: false
+      - key: PAGO_TEMP_CUENTA_UY
+        sync: false
+      - key: PAGO_TEMP_TITULAR_UY
+        sync: false
+      - key: PAGO_TEMP_BANCO_UY
         sync: false
       - key: PAGO_TEMP_DIAS
         value: "30"

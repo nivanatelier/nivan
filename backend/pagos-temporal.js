@@ -1,5 +1,5 @@
 // ==============================
-// NIVAN · PAGOS TEMPORAL (transferencia manual a un alias/CVU único)
+// NIVAN · PAGOS TEMPORAL (transferencia manual a un alias/CVU de NIVAN, uno por país)
 // ==============================
 // TEMPORAL: mientras no haya Mercado Pago u otra pasarela. Para sacarlo:
 //   1. borrar este archivo y prueba-pagos-temporal.js,
@@ -15,37 +15,67 @@
 //      y se calcula la fecha de liberación (30 días).
 //   5. Pasada la fecha, NIVAN le transfiere y lo marca como "liberado" en el mismo panel.
 //
-// Se activa solo si está la variable PAGO_TEMP_ALIAS. Sin ella, la compra funciona como antes.
+// Cada país tiene su propia cuenta de NIVAN (Argentina y Uruguay no comparten alias):
+//   Argentina: PAGO_TEMP_ALIAS (obligatoria para activarlo), PAGO_TEMP_CVU, PAGO_TEMP_TITULAR, PAGO_TEMP_BANCO
+//   Uruguay:   PAGO_TEMP_ALIAS_UY (obligatoria para activarlo), PAGO_TEMP_CUENTA_UY, PAGO_TEMP_TITULAR_UY, PAGO_TEMP_BANCO_UY
+// Si un país no tiene su alias, ese país sigue comprando como antes (sin pago por transferencia a NIVAN).
 const crypto = require('crypto');
 
-const ALIAS = String(process.env.PAGO_TEMP_ALIAS || '').trim();
-const CVU = String(process.env.PAGO_TEMP_CVU || '').trim();
-const TITULAR = String(process.env.PAGO_TEMP_TITULAR || '').trim();
-const BANCO = String(process.env.PAGO_TEMP_BANCO || '').trim();
+function env(n) { return String(process.env[n] || '').trim(); }
+const CUENTAS = {
+    AR: { alias: env('PAGO_TEMP_ALIAS'), cvu: env('PAGO_TEMP_CVU'), titular: env('PAGO_TEMP_TITULAR'), banco: env('PAGO_TEMP_BANCO'), rotuloCuenta: 'CVU' },
+    UY: { alias: env('PAGO_TEMP_ALIAS_UY'), cvu: env('PAGO_TEMP_CUENTA_UY'), titular: env('PAGO_TEMP_TITULAR_UY'), banco: env('PAGO_TEMP_BANCO_UY'), rotuloCuenta: 'Cuenta' }
+};
+const ZONA = { AR: 'America/Argentina/Buenos_Aires', UY: 'America/Montevideo' };
 const DIAS_LIBERACION = Math.max(1, Math.min(120, Math.floor(Number(process.env.PAGO_TEMP_DIAS)) || 30));
 const COL = 'pagoTemp';                       // colección en la tabla "conjuntos": claves "cola" (por verificar) y "porLiberar"
+const COL_COMP = 'pagoTempComp';              // comprobantes privados: clave "privados" (valor = id de la imagen) y "de:<id>" (valor = quién la subió)
 const CAMPO = 'pagoTemporal';                 // campo dentro de pedido.datos
 const REGEX_NUMERO = /^NV-\d{4}-\d{6}$/;
 const REGEX_FOTO = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/;
 const MAX_FOTO = 5 * 1024 * 1024;
 const REGEX_CVU = /^\d{22}$/;
 const REGEX_ALIAS = /^[A-Za-z0-9._\-]{6,40}$/;
+const REGEX_CUENTA_UY = /^[A-Za-z0-9._\- ]{5,60}$/;      // Uruguay: alias o número de cuenta (se acepta con el banco, ej: "BROU 001234567-00001")
 
 let ctx = null;
 
-function activo() { return !!ALIAS; }
+function paisDe(v) { return v === 'UY' ? 'UY' : 'AR'; }
+function activoPais(pais) { return !!CUENTAS[paisDe(pais)].alias; }
+function activo() { return activoPais('AR') || activoPais('UY'); }       // ¿hay al menos un país con pago por transferencia?
+function nombreCuenta(pais) { return paisDe(pais) === 'UY' ? 'alias o cuenta bancaria' : 'CVU o alias'; }
+function datosPais(pais) {
+    const c = CUENTAS[paisDe(pais)];
+    return { activo: !!c.alias, alias: c.alias, cvu: c.cvu, titular: c.titular, banco: c.banco, rotuloCuenta: c.rotuloCuenta };
+}
 function txt(v, max) { return String(v == null ? '' : v).trim().slice(0, max); }
 function clonar(o) { return JSON.parse(JSON.stringify(o)); }
-function fechaCorta(ms) {
-    try { return new Date(ms).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', year: 'numeric' }); }
+function fechaCorta(ms, pais) {
+    const p = paisDe(pais);
+    try { return new Date(ms).toLocaleDateString(p === 'UY' ? 'es-UY' : 'es-AR', { timeZone: ZONA[p], day: '2-digit', month: '2-digit', year: 'numeric' }); }
     catch (e) { return new Date(ms).toISOString().slice(0, 10); }
+}
+
+// Cuenta del vendedor para que le transfiramos. Argentina: CVU/CBU de 22 números o alias. Uruguay: alias o cuenta (con el banco).
+// Devuelve la cuenta limpia o '' si no sirve. Ojo: los guiones de un alias son parte del alias, solo se sacan los de un CBU con guiones.
+function limpiarCuenta(valor, pais) {
+    const crudo = txt(valor, 60);
+    if (paisDe(pais) === 'UY') {
+        const t = crudo.replace(/\s+/g, ' ');
+        return REGEX_CUENTA_UY.test(t) && /[A-Za-z0-9]/.test(t) ? t : '';
+    }
+    if (/^[\d\s-]+$/.test(crudo)) {                                  // solo números (con espacios o guiones): un CVU/CBU escrito "a mano"
+        const numeros = crudo.replace(/[\s-]/g, '');
+        return REGEX_CVU.test(numeros) ? numeros : '';
+    }
+    return REGEX_ALIAS.test(crudo) ? crudo : '';                      // un alias no lleva espacios: no se le juntan las palabras
 }
 
 // ---- Ganchos que usa server.js ----
 
 // Antes de guardar los pedidos nuevos: los deja "esperando pago".
 function preparar(filas) {
-    if (!activo()) return;
+    if (!filas.length || !activoPais(filas[0].pais)) return;       // todas las filas de una compra son del mismo país
     const totalGrupo = filas.reduce(function (a, f) { return a + (Number(f.datos.total) || 0); }, 0);
     filas.forEach(function (f) {
         f.datos.pago = 'Transferencia';
@@ -87,6 +117,22 @@ function conservar(previoDatos, nuevoDatos) {
 
 // Para limpiarMedios: el comprobante vive en el pedido, así que ya queda protegido porque limpiarMedios mira los pedidos.
 const CAMPO_PAGO = CAMPO;
+
+// Los comprobantes son un dato financiero: a diferencia del resto de las fotos, NO son públicos.
+// server.js le pasa acá cada pedido de /api/medio/<id>; devuelve true si lo atendió (era un comprobante).
+// Lo ve quien lo subió y las administradoras (con la clave del panel). Nadie más, ni con el link.
+async function manejarMedio(req, res, id) {
+    if (!(await ctx.db.conjuntoTiene(COL_COMP, 'privados', id))) return false;
+    const u = await ctx.usuarioDeSesion(req);
+    if (!u) { ctx.error(res, 401, 'No iniciaste sesión.'); return true; }
+    const esDueno = await ctx.db.conjuntoTiene(COL_COMP, 'de:' + id, u.id);
+    if (!esDueno && !(await ctx.soloAdmin(req, res))) return true;          // soloAdmin ya respondió el error
+    const m = await ctx.db.medioPorId(id);
+    if (!m || !m.bytes || !m.bytes.length) { ctx.error(res, 404, 'No encontrado.'); return true; }
+    res.writeHead(200, Object.assign({ 'Content-Type': m.tipo, 'Content-Length': m.bytes.length }, ctx.cabeceras, { 'Cache-Control': 'private, no-store' }));
+    res.end(req.method === 'HEAD' ? undefined : m.bytes);
+    return true;
+}
 
 // ---- Utilidades internas ----
 
@@ -132,7 +178,11 @@ function iniciar(contexto) {
     RUTAS['GET /api/pagos-temporal/datos'] = async function (req, res) {
         const u = await ctx.usuarioDeSesion(req);
         if (!u) return error(res, 401, 'No iniciaste sesión.');
-        responder(res, 200, { ok: true, activo: activo(), alias: ALIAS, cvu: CVU, titular: TITULAR, banco: BANCO, diasLiberacion: DIAS_LIBERACION });
+        // Se devuelve la cuenta de cada país; el celular usa la del país del pedido (o la de su cuenta para el checkout).
+        // Arriba de todo queda la del país de la cuenta de la persona (lo mismo que antes, para no romper nada).
+        const paisCuenta = paisDe(u.pais);
+        const paises = { AR: datosPais('AR'), UY: datosPais('UY') };
+        responder(res, 200, Object.assign({ ok: true, pais: paisCuenta, paises: paises, diasLiberacion: DIAS_LIBERACION }, paises[paisCuenta]));
     };
 
     // El comprador sube la foto del comprobante ("Ya pagué").
@@ -158,6 +208,8 @@ function iniciar(contexto) {
 
         if (await ctx.almacenLleno()) return error(res, 507, 'Por ahora no se pueden subir más fotos. Probá de nuevo más tarde.');
         const id = crypto.randomBytes(12).toString('hex');
+        await db.conjuntoAgregar(COL_COMP, 'privados', id);          // primero se marca privado y recién después se guarda la imagen
+        await db.conjuntoAgregar(COL_COMP, 'de:' + id, u.id);
         await db.guardarMedio({ id: id, usuarioId: u.id, tipo: m[1], b64: m[2], creado: Date.now() });   // siempre en la base (no en la nube): es un dato financiero
         const url = '/api/medio/' + id;
         const ahora = Date.now();
@@ -182,8 +234,10 @@ function iniciar(contexto) {
         const pt = f.datos[CAMPO];
         if (pt.estado !== 'confirmado') return error(res, 409, 'Todavía no confirmamos el pago de esta venta.');
         if (pt.liberado || pt.devuelto) return error(res, 409, 'Esta venta ya está cerrada.');
-        let cuenta = txt(b.cuenta, 60).replace(/[\s-]/g, '');
-        if (!REGEX_CVU.test(cuenta) && !REGEX_ALIAS.test(cuenta)) return error(res, 400, 'Ingresá un CVU/CBU de 22 números o un alias válido (6 a 40 letras, números, puntos o guiones).');
+        const cuenta = limpiarCuenta(b.cuenta, f.pais);
+        if (!cuenta) return error(res, 400, paisDe(f.pais) === 'UY'
+            ? 'Ingresá tu alias o tu número de cuenta (podés agregar el banco). Usá solo letras, números, puntos y guiones.'
+            : 'Ingresá un CVU/CBU de 22 números o un alias válido (6 a 40 letras, números, puntos o guiones).');
         f.datos[CAMPO] = Object.assign({}, pt, { cobro: { cuenta: cuenta, cargado: Date.now() } });
         await guardarTodos([f]);
         responder(res, 200, { ok: true, pedido: vista(f, u.id) });
@@ -199,7 +253,7 @@ function iniciar(contexto) {
             if (!verif.length) { await db.conjuntoQuitar(COL, 'cola', numero); continue; }
             const d = verif[0].datos;
             pendientes.push({
-                numeroPedido: numero, pais: d.pais, total: d[CAMPO].totalGrupo, comprobante: d[CAMPO].comprobante, comprobanteEn: d[CAMPO].comprobanteEn,
+                numeroPedido: numero, pais: d.pais, cuentaNivan: datosPais(d.pais), total: d[CAMPO].totalGrupo, comprobante: d[CAMPO].comprobante, comprobanteEn: d[CAMPO].comprobanteEn,
                 comprador: { nombre: d.compradorNombre, email: d.compradorEmail, telefono: d.compradorTelefono },
                 vendedores: verif.map(function (f) { return f.datos.vendedorNombre; }), items: resumenItems(verif)
             });
@@ -210,14 +264,17 @@ function iniciar(contexto) {
             const f = await db.pedidoPorId(id);
             const pt = f && f.datos[CAMPO];
             if (!pt || pt.estado !== 'confirmado' || pt.liberado || pt.devuelto) { await db.conjuntoQuitar(COL, 'porLiberar', id); continue; }
+            const cancelado = f.datos.estado === 'cancelado';
+            const rec = f.datos.reclamo && typeof f.datos.reclamo === 'object' ? { tipo: txt(f.datos.reclamo.tipo, 20), estado: txt(f.datos.reclamo.estado, 20) } : null;
             porLiberar.push({
-                pedidoId: f.id, numeroPedido: f.datos.numeroPedido, pais: f.datos.pais, total: f.datos.total, estadoPedido: f.datos.estado,
+                cancelado: cancelado, motivoCancelacion: cancelado && f.datos.cancelacion ? txt(f.datos.cancelacion.motivo, 200) : '', reclamo: rec,
+                pedidoId: f.id, numeroPedido: f.datos.numeroPedido, pais: f.datos.pais, rotuloCuenta: datosPais(f.datos.pais).rotuloCuenta, total: f.datos.total, estadoPedido: f.datos.estado,
                 vendedorNombre: f.datos.vendedorNombre, compradorNombre: f.datos.compradorNombre, liberarEl: pt.liberarEl,
                 cuenta: pt.cobro ? pt.cobro.cuenta : ''
             });
         }
-        porLiberar.sort(function (a, b) { return a.liberarEl - b.liberarEl; });
-        responder(res, 200, { ok: true, activo: activo(), pendientes: pendientes, porLiberar: porLiberar, ahora: Date.now() });
+        porLiberar.sort(function (a, b) { return (b.cancelado ? 1 : 0) - (a.cancelado ? 1 : 0) || a.liberarEl - b.liberarEl; });   // primero los cancelados (hay que devolver)
+        responder(res, 200, { ok: true, activo: activo(), paises: { AR: datosPais('AR'), UY: datosPais('UY') }, pendientes: pendientes, porLiberar: porLiberar, ahora: Date.now() });
     };
 
     RUTAS['POST /api/admin/pagos-temporal/resolver'] = async function (req, res) {
@@ -254,12 +311,12 @@ function iniciar(contexto) {
         for (const f of grupo) {
             if (!f.vendedorId) continue;
             await avisar(f.vendedorId, quien, {
-                tipo: 'venta', icono: '💰', ambito: 'tienda', titulo: '¡Venta confirmada! Pasanos tu CVU o alias',
-                texto: 'Ya cobramos el pedido ' + f.id + '. Entrá a Mis ventas y cargá tu CVU o alias: por seguridad el dinero se te libera el ' + fechaCorta(liberarEl) + ' y te lo transferimos a esa cuenta.',
+                tipo: 'venta', icono: '💰', ambito: 'tienda', titulo: '¡Venta confirmada! Pasanos tu ' + nombreCuenta(f.pais),
+                texto: 'Ya cobramos el pedido ' + f.id + '. Entrá a Mis ventas y cargá tu ' + nombreCuenta(f.pais) + ': por seguridad el dinero se te libera el ' + fechaCorta(liberarEl, f.pais) + ' y te lo transferimos a esa cuenta.',
                 pedidoId: f.id
             });
         }
-        console.log('[pagos-temporal] confirmado ' + numero + ', liberación ' + fechaCorta(liberarEl));
+        console.log('[pagos-temporal] confirmado ' + numero + ', liberación ' + fechaCorta(liberarEl, grupo[0].pais));
         responder(res, 200, { ok: true, liberarEl: liberarEl });
     };
 
@@ -272,6 +329,11 @@ function iniciar(contexto) {
         const pt = f && f.datos[CAMPO];
         if (!accion || !pt || pt.estado !== 'confirmado') return error(res, 404, 'No encontramos ese pago.');
         if (pt.liberado || pt.devuelto) return error(res, 409, 'Ese pago ya está cerrado.');
+        if (accion === 'liberado') {
+            if (f.datos.estado === 'cancelado') return error(res, 409, 'Ese pedido fue cancelado: hay que devolverle el dinero al comprador, no liberarlo al vendedor.');
+            const rec = f.datos.reclamo;
+            if (rec && typeof rec === 'object' && rec.estado !== 'rechazado' && b.forzar !== true) return error(res, 409, 'El comprador tiene un reclamo (' + txt(rec.estado, 20) + ') sobre este pedido. Revisalo antes de liberar.');
+        }
         const ahora = Date.now();
         f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? { liberado: true, liberadoEn: ahora } : { devuelto: true, devueltoEn: ahora });
         await guardarTodos([f]);
@@ -286,4 +348,4 @@ function iniciar(contexto) {
     };
 }
 
-module.exports = { iniciar: iniciar, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };
+module.exports = { iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };
