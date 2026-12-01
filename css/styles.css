@@ -5610,14 +5610,14 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
 }
 /* Fondo: degradado violeta que se mueve y brilla, igual que el tilde verificado (negro → violeta → destello → negro) */
 .producto.productoOficialNivan {
-    background: linear-gradient(135deg, #14061f 0%, #3a1280 22%, #7a1fd6 42%, #b650ff 50%, #7a1fd6 58%, #3a1280 78%, #14061f 100%);
+    background: linear-gradient(135deg, #3b3553 0%, #433b5d 35%, #4a3d62 50%, #433b5d 65%, #3b3553 100%);
     background-size: 300% 300%;
     animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
 }
 .producto.productoOficialNivan .productoInfo h3,
 .producto.productoOficialNivan .productoInfo .precio { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
 .tarjetaPostTextoNivan.tarjetaOficialNivan {
-    background: linear-gradient(135deg, #14061f 0%, #3a1280 22%, #7a1fd6 42%, #b650ff 50%, #7a1fd6 58%, #3a1280 78%, #14061f 100%);
+    background: linear-gradient(135deg, #3b3553 0%, #433b5d 35%, #4a3d62 50%, #433b5d 65%, #3b3553 100%);
     background-size: 300% 300%;
     animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
     overflow: hidden;
@@ -5640,9 +5640,9 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     pointer-events: none;
     z-index: 3;
 }
-.producto.productoOficialNivan .productoInfo h3 { color: #FFFFFF; -webkit-text-fill-color: #FFFFFF; }
-.producto.productoOficialNivan .productoInfo .precio { color: #FFC2E6; -webkit-text-fill-color: #FFC2E6; }
-.tarjetaPostTextoNivan.tarjetaOficialNivan .nombreTarjetaPostNivan { color: #FFFFFF; -webkit-text-fill-color: #FFFFFF; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
+.producto.productoOficialNivan .productoInfo h3 { color: #E5C8FD; -webkit-text-fill-color: #E5C8FD; }
+.producto.productoOficialNivan .productoInfo .precio { color: #F08FC7; -webkit-text-fill-color: #F08FC7; }
+.tarjetaPostTextoNivan.tarjetaOficialNivan .nombreTarjetaPostNivan { color: #E5C8FD; -webkit-text-fill-color: #E5C8FD; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
 
 @keyframes oficialNivanColor {
     0%   { background-position: 0% 0%; }
@@ -5677,7 +5677,7 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     cursor: pointer;
     color: #fff;
     -webkit-text-fill-color: #fff;
-    background: linear-gradient(135deg, #14061f 0%, #3a1280 22%, #7a1fd6 42%, #b650ff 50%, #7a1fd6 58%, #3a1280 78%, #14061f 100%);
+    background: linear-gradient(135deg, #3b3553 0%, #433b5d 35%, #4a3d62 50%, #433b5d 65%, #3b3553 100%);
     background-size: 300% 300%;
     box-shadow: 0 0 12px rgba(176, 38, 255, 0.55), 0 0 22px rgba(255, 46, 147, 0.28);
     animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
