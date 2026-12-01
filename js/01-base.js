@@ -150,6 +150,35 @@
         return usuarioTieneInsigniaNivan(dueno);
     }
 
+    // AVISO "Nueva colección disponible ya": aparece en el Home cada vez que la cuenta oficial publica algo nuevo.
+    // Dura 48 horas desde que se publicó; la persona también puede cerrarlo, y vuelve a salir con la próxima publicación.
+    const DURACION_AVISO_NUEVO_NIVAN = 48 * 60 * 60 * 1000;
+    const CLAVE_AVISO_NUEVO_CERRADO = "nivanAvisoNuevoCerrado";
+
+    function actualizarAvisoNuevoNivan() {
+        const caja = document.getElementById("avisoNuevoNivan");
+        if (!caja) return;
+        const ocultar = function() { caja.style.display = "none"; caja.innerHTML = ""; };
+        let ultimo = null;
+        productos.forEach(function(p) {
+            if (!p || !p.fechaCreacion || !esProductoOficialNivan(p)) return;
+            if (!ultimo || p.fechaCreacion > ultimo.fechaCreacion) ultimo = p;
+        });
+        if (!ultimo || (Date.now() - ultimo.fechaCreacion) > DURACION_AVISO_NUEVO_NIVAN) return ocultar();
+        let cerrado = "";
+        try { cerrado = localStorage.getItem(CLAVE_AVISO_NUEVO_CERRADO) || ""; } catch (e) {}
+        if (cerrado === String(ultimo.id)) return ocultar();
+        caja.innerHTML = `<div class="avisoNuevoOficialTexto"><strong>✨ Nueva colección disponible ya</strong><span>${escaparHTMLNivan(ultimo.nombre || "")}</span></div>`
+            + `<button type="button" class="avisoNuevoOficialCerrar" aria-label="Cerrar aviso">✕</button>`;
+        caja.style.display = "";
+        caja.onclick = function() { abrirProducto(ultimo.id); };
+        caja.querySelector(".avisoNuevoOficialCerrar").onclick = function(ev) {
+            ev.stopPropagation();
+            try { localStorage.setItem(CLAVE_AVISO_NUEVO_CERRADO, String(ultimo.id)); } catch (e) {}
+            ocultar();
+        };
+    }
+
     function insigniaVendedorProductoHTML(producto) {
         if (!producto || !producto.vendedorId) return "";
         const dueno = obtenerUsuariosNivan().find(function(u) { return u && u.id === producto.vendedorId; });
@@ -231,6 +260,7 @@
     function mostrarProductos(lista, idContenedor = "productos") {
 
         const contenedor = document.getElementById(idContenedor);
+        if (idContenedor === "productos") actualizarAvisoNuevoNivan();
 
         // Solo el listado completo del Home lleva "Más vendidos / Tendencia"
         // y "Recomendados para vos" intercalados. Antes de limpiar la grilla

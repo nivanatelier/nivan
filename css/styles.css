@@ -5608,12 +5608,19 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     box-shadow: 0 0 12px rgba(176, 38, 255, 0.55), 0 0 22px rgba(255, 46, 147, 0.28);
     animation: oficialNivanBrillo 3.2s ease-in-out infinite;
 }
-/* Fondo de la tarjeta: el gris azulado de siempre, apenas teñido de violeta para que no desentone con las demás */
+/* Fondo: degradado violeta que se mueve y brilla, igual que el tilde verificado (negro → violeta → destello → negro) */
 .producto.productoOficialNivan {
-    background: linear-gradient(160deg, #3d3a5e 0%, #473a62 55%, #503a62 100%);
+    background: linear-gradient(135deg, #14061f 0%, #3a1280 22%, #7a1fd6 42%, #b650ff 50%, #7a1fd6 58%, #3a1280 78%, #14061f 100%);
+    background-size: 300% 300%;
+    animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
 }
+.producto.productoOficialNivan .productoInfo h3,
+.producto.productoOficialNivan .productoInfo .precio { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
 .tarjetaPostTextoNivan.tarjetaOficialNivan {
-    background: linear-gradient(135deg, rgba(176, 38, 255, 0.16), rgba(255, 46, 147, 0.10));
+    background: linear-gradient(135deg, #14061f 0%, #3a1280 22%, #7a1fd6 42%, #b650ff 50%, #7a1fd6 58%, #3a1280 78%, #14061f 100%);
+    background-size: 300% 300%;
+    animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
+    overflow: hidden;
     border-color: transparent;
 }
 /* Borde con degradado violeta → magenta que se mueve despacio */
@@ -5633,10 +5640,14 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     pointer-events: none;
     z-index: 3;
 }
-.producto.productoOficialNivan .productoInfo h3 { color: #E9B8FF; -webkit-text-fill-color: #E9B8FF; }
-.producto.productoOficialNivan .productoInfo .precio { color: #FF7ABD; -webkit-text-fill-color: #FF7ABD; }
-.tarjetaPostTextoNivan.tarjetaOficialNivan .nombreTarjetaPostNivan { color: #E9B8FF; -webkit-text-fill-color: #E9B8FF; }
+.producto.productoOficialNivan .productoInfo h3 { color: #FFFFFF; -webkit-text-fill-color: #FFFFFF; }
+.producto.productoOficialNivan .productoInfo .precio { color: #FFC2E6; -webkit-text-fill-color: #FFC2E6; }
+.tarjetaPostTextoNivan.tarjetaOficialNivan .nombreTarjetaPostNivan { color: #FFFFFF; -webkit-text-fill-color: #FFFFFF; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
 
+@keyframes oficialNivanColor {
+    0%   { background-position: 0% 0%; }
+    100% { background-position: 100% 100%; }
+}
 @keyframes oficialNivanBorde {
     0%   { background-position: 0% 50%; }
     100% { background-position: 100% 50%; }
@@ -5651,3 +5662,42 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     .producto.productoOficialNivan::after,
     .tarjetaPostTextoNivan.tarjetaOficialNivan::after { animation: none; }
 }
+
+/* Aviso "Nueva colección disponible ya" (Home): mismo degradado en movimiento que las tarjetas oficiales */
+.avisoNuevoOficialNivan {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 14px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: pointer;
+    color: #fff;
+    -webkit-text-fill-color: #fff;
+    background: linear-gradient(135deg, #14061f 0%, #3a1280 22%, #7a1fd6 42%, #b650ff 50%, #7a1fd6 58%, #3a1280 78%, #14061f 100%);
+    background-size: 300% 300%;
+    box-shadow: 0 0 12px rgba(176, 38, 255, 0.55), 0 0 22px rgba(255, 46, 147, 0.28);
+    animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
+}
+.avisoNuevoOficialNivan::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: linear-gradient(135deg, #B026FF, #FF2E93, #B026FF, #FF2E93, #B026FF);
+    background-size: 300% 300%;
+    animation: oficialNivanBorde 5s linear infinite;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+}
+.avisoNuevoOficialTexto { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
+.avisoNuevoOficialTexto strong { font-size: 15px; }
+.avisoNuevoOficialTexto span { font-size: 12px; opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avisoNuevoOficialCerrar { flex: 0 0 auto; width: 30px; height: 30px; border: none; border-radius: 50%; background: rgba(0, 0, 0, 0.35); color: #fff; -webkit-text-fill-color: #fff; font-size: 14px; cursor: pointer; position: relative; z-index: 2; }
+@media (prefers-reduced-motion: reduce) { .avisoNuevoOficialNivan, .avisoNuevoOficialNivan::after { animation: none; } }
