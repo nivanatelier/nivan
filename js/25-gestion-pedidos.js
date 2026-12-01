@@ -237,11 +237,12 @@ function tarjetaGestionNivan(p) {
             ${puntos}
             ${items}
             <div class="datosPedidoNivan">
-                <span>📍 ${escaparHTMLNivan(p.ciudad)} · 🚚 ${escaparHTMLNivan(p.envio)} · 💳 ${escaparHTMLNivan(p.pago)}</span>
+                <span>📍 ${escaparHTMLNivan(p.ciudad)} · 🚚 ${escaparHTMLNivan(textoEnvioNivan(p, "venta"))} · 💳 ${escaparHTMLNivan(p.pago)}</span>
                 ${seguimiento}
                 ${cancelacion}
             </div>
             <div class="totalPedidoNivan"><span>Total</span><span>${simboloMonedaNivan(p.pais)}${formatearDineroNivan(p.total)}</span></div>
+            ${/* ENVÍOS */ typeof bloqueEnvioVendedorNivan === "function" ? bloqueEnvioVendedorNivan(p) : ""}
             ${/* PAGOS-TEMPORAL */ typeof bloquePagoTemporalNivan === "function" ? bloquePagoTemporalNivan(p, "venta") : ""}
             ${accionesGestionNivan(p)}
         </div>
@@ -339,14 +340,20 @@ function pedidoDelVendedorGestionNivan(idPedido) {
 
 function abrirDespacharGestionNivan(idPedido) {
     const p = pedidoDelVendedorGestionNivan(idPedido);
-    if (!p || p.estado !== "listo") return;
+    if (!p || ["pendiente", "preparando", "listo"].indexOf(p.estado) === -1) return;
 
     const id = escaparHTMLNivan(p.id);
+    const uy = p.pais === "UY";
+    const nota = uy
+        ? "El comprador va a hacer el seguimiento fuera de NIVAN, en la web de Correo Uruguayo, con este código."
+        : "El comprador va a hacer el seguimiento fuera de NIVAN, en la web de la agencia de envíos que uses, con este código.";
     abrirVentanaGestionNivan(`
         <h3>Despachar pedido</h3>
-        <p class="subCalifNivan">Pedido ${id} · ${escaparHTMLNivan(p.envio)}</p>
-        <input type="text" id="empresaGestionNivan" class="campoGestionNivan" maxlength="30" placeholder="Empresa de envío (opcional)">
-        <input type="text" id="codigoGestionNivan" class="campoGestionNivan" maxlength="40" placeholder="Código de seguimiento (opcional)">
+        <p class="subCalifNivan">Pedido ${id} · ${escaparHTMLNivan(textoEnvioNivan(p, "venta"))}</p>
+        <input type="text" id="empresaGestionNivan" class="campoGestionNivan" maxlength="30" placeholder="Empresa de envío" value="${uy ? "Correo Uruguayo" : ""}">
+        <input type="text" id="codigoGestionNivan" class="campoGestionNivan" maxlength="40" placeholder="Código de seguimiento">
+        <p class="subCalifNivan"><strong>⚠️ Es obligatorio:</strong> el comprador tiene derecho a ver por dónde va su paquete. ${nota} Se lo mandamos en el aviso de envío.</p>
+        <p id="errorDespachoGestionNivan" class="subCalifNivan" style="color:#d33;display:none;"></p>
         <div class="botonesCalifNivan">
             <button type="button" class="cancelar" onclick="cerrarVentanaGestionNivan()">Cancelar</button>
             <button type="button" class="enviar" onclick="confirmarDespachoGestionNivan('${id}')">🚚 Despachar</button>
@@ -357,14 +364,19 @@ function abrirDespacharGestionNivan(idPedido) {
 function confirmarDespachoGestionNivan(idPedido) {
     const pedidos = obtenerPedidosNivan();
     const p = pedidos.find(function(x) { return x.id === idPedido; });
-    if (!p || p.vendedorId !== usuarioActual.id || p.estado !== "listo") {
+    if (!p || p.vendedorId !== usuarioActual.id || ["pendiente", "preparando", "listo"].indexOf(p.estado) === -1) {
         cerrarVentanaGestionNivan();
         return;
     }
 
     const empresa = document.getElementById("empresaGestionNivan").value.trim().slice(0, 30);
     const codigo = document.getElementById("codigoGestionNivan").value.trim().slice(0, 40);
-    if (empresa || codigo) p.seguimiento = { empresa: empresa, codigo: codigo };
+    if (!empresa || !codigo) {
+        const e = document.getElementById("errorDespachoGestionNivan");
+        if (e) { e.textContent = "Tenés que cargar la empresa de envío y el código de seguimiento: el comprador tiene derecho a ver por dónde va su paquete."; e.style.display = "block"; }
+        return;
+    }
+    p.seguimiento = { empresa: empresa, codigo: codigo };
     guardarPedidosNivan(pedidos);
 
     // La notificación y el cambio a "enviado" son los mismos que usa Mis ventas.
@@ -451,7 +463,7 @@ function abrirCompradorGestionNivan(idPedido) {
             ${p.compradorEmail ? `<span>✉️ <a href="mailto:${escaparHTMLNivan(p.compradorEmail)}">${escaparHTMLNivan(p.compradorEmail)}</a></span>` : ""}
             ${telefono ? `<span>📞 ${telefonoLink ? `<a href="tel:${telefonoLink}">${telefono}</a>` : telefono}</span>` : ""}
             <span>📍 ${escaparHTMLNivan(direccionCompleta)}</span>
-            <span>🚚 ${escaparHTMLNivan(p.envio)} · 💳 ${escaparHTMLNivan(p.pago)}</span>
+            <span>🚚 ${escaparHTMLNivan(textoEnvioNivan(p, "venta"))} · 💳 ${escaparHTMLNivan(p.pago)}</span>
             <span>🧾 Pedido ${id}</span>
         </div>
         <div class="filaBotonesGestionNivan">

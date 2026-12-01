@@ -74,6 +74,7 @@ const prefijoId = prefijoIdTiendaNivan(paisDeIdTiendaNivan(idActual));
             <textarea id="bioMiTiendaNivan" class="bioPerfilLateralTextarea" maxlength="500" placeholder="Contanos sobre tu tienda: qué vendés, tu estilo, tiempos de entrega...">${escaparHTMLNivan(usuarioActual.bioTienda || "")}</textarea>
         </div>
 
+        ${creada ? "" : `<p class="pistaCampoPerfil" style="margin:0 0 10px;">🚚 Al crear tu tienda vas a aceptar que el <b>envío gratis</b> (pedidos desde ${typeof formatearDineroNivan === "function" ? (((typeof paisNivan === "function" && paisNivan()) || "AR") === "UY" ? "$U " + formatearDineroNivan(1500) : "$" + formatearDineroNivan(100000)) : "$100.000"}) lo cubrís vos como vendedor. NIVAN no lo devuelve.</p>`}
         <button type="button" class="botonPerfilLateral" onclick="guardarMiTiendaNivan()">${creada ? "💾 Guardar cambios" : "🏪 Crear tienda"}</button>
     `;
 }
@@ -81,6 +82,8 @@ const prefijoId = prefijoIdTiendaNivan(paisDeIdTiendaNivan(idActual));
 function guardarMiTiendaNivan() {
     if (!usuarioActual) return;
     const creada = usuarioTieneTiendaNivan(usuarioActual.id);
+    // Para crear la tienda hay que aceptar que el envío gratis (AR desde $100.000, UY desde $U 1.500) lo cubre el vendedor.
+    if (!creada && typeof exigirClausulaEnvioNivan === "function" && !exigirClausulaEnvioNivan(guardarMiTiendaNivan)) return;
 
     const nombre = document.getElementById("nombreMiTiendaNivan").value.trim();
     const baseId = limpiarBaseIdTienda(document.getElementById("idMiTiendaNivan").value);

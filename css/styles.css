@@ -5389,3 +5389,10 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
 /* A medida: datos de envío según el país */
 #bloqueEnvioMedida h4 { margin: 0 0 4px; font-size: 15px; }
 #bloqueEnvioMedida .notaEnvioMedida { margin: 0 0 10px; font-size: 13px; opacity: 0.75; }
+
+/* Compra protegida (en cada publicación) y aviso de prendas a medida */
+.compraProtegidaNivan { margin: 10px 0; padding: 10px 12px; border: 1px solid #3f8f5f; border-radius: 10px; background: rgba(63, 143, 95, .12); }
+.compraProtegidaNivan strong { display: block; margin-bottom: 2px; }
+.compraProtegidaNivan p { margin: 0 0 4px; }
+.compraProtegidaNivan small { opacity: .75; }
+.avisoAMedidaNoDevolucionNivan { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; border: 1px solid #c9a227; background: rgba(201, 162, 39, .12); font-size: 14px; }

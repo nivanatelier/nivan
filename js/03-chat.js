@@ -1695,6 +1695,12 @@ function abrirPerfilVendedor(identificadorVendedor) {
                 ? talleBtn.textContent.trim()
                 : obtenerTalleDefectoProducto(producto);
 
+            // Las prendas a medida no tienen devolución: se avisa antes de agregarlas.
+            if (String(talleElegido).trim().toLowerCase() === "a medida" &&
+                !confirm("Esta prenda es A MEDIDA: se confecciona especialmente para vos y no tiene devolución ni reembolso.\n\n¿Querés continuar?")) {
+                return false;
+            }
+
             const colorElegido = colorBtn
                 ? colorBtn.getAttribute("data-hex")
                 : obtenerColorDefectoProducto(producto);
@@ -1747,7 +1753,7 @@ function abrirPerfilVendedor(identificadorVendedor) {
     // tener que buscar el botón del carrito por separado.
     function comprarAhoraNivan(id) {
         if (!exigirSinSuspensionNivan("comprar")) return;
-        agregarAlCarrito(id);
+        if (agregarAlCarrito(id) === false) return;   // canceló el aviso de prenda a medida
 
         const carritoEl = document.getElementById("carrito");
         if (carritoEl) carritoEl.classList.add("abierto");

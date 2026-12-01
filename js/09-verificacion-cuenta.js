@@ -15,6 +15,9 @@ const FOTOS_VERIFICACION_NIVAN = [
 ];
 let fotosVerifNuevasNivan = {};
 let fotosRegistroNivan = {};
+// Código que emite el servidor para la selfie (la persona lo escribe en un papel y lo muestra junto a su cara). Va junto con las fotos al enviarlas.
+let codigoSelfieVerifNivan = null;
+let codigoSelfieRegistroNivan = null;
 
 function obtenerFotosVerificacionNivan() {
     const o = leerJSONNivan(CLAVE_FOTOS_VERIFICACION_NIVAN, {});
@@ -213,6 +216,87 @@ async function elegirFotoRegistroNivan(clave, input) {
     }
 }
 
+// ----- Selfie con código: cámara en vivo + código que da el servidor -----
+// destino: "perfil" (Estado de verificación) o "registro" (crear cuenta). La selfie SOLO se puede sacar con la cámara en el momento: no hay selector de archivos ni galería.
+async function abrirSelfieVerificacionNivan(destino) {
+    const previo = document.getElementById("overlaySelfieNivan");
+    if (previo) previo.remove();
+    const r = await apiNivan("/api/verificacion/codigo", {});
+    if (!r || !r.ok) { alert((r && r.error) || "No se pudo pedir el código. Revisá tu conexión y probá de nuevo."); return; }
+
+    const ov = document.createElement("div");
+    ov.id = "overlaySelfieNivan";
+    ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:12px;";
+    ov.innerHTML = `<div style="background:var(--fondo,#fff);color:var(--texto,#111);max-width:420px;width:100%;max-height:96vh;overflow:auto;border-radius:12px;padding:14px;text-align:center;">
+        <strong>📷 Selfie con código</strong>
+        <p style="margin:8px 0 2px;font-size:14px;">Escribí este número en un papel y sostenelo <b>junto a tu cara</b>, de modo que se vea el número y se te vea bien:</p>
+        <div style="font-size:42px;font-weight:800;letter-spacing:8px;margin:4px 0 8px;">${escaparHTMLNivan(r.codigo)}</div>
+        <video id="videoSelfieNivan" autoplay playsinline muted style="width:100%;border-radius:8px;background:#000;display:none;transform:scaleX(-1);"></video>
+        <img id="imagenSelfieNivan" alt="Tu selfie" style="width:100%;border-radius:8px;display:none;">
+        <p id="errorSelfieNivan" style="color:#d33;font-size:14px;margin:6px 0;display:none;"></p>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+            <button type="button" class="botonCuenta" id="cancelarSelfieNivan" style="flex:1;opacity:.8;">Cancelar</button>
+            <button type="button" class="botonCuenta" id="tomarSelfieNivan" style="flex:1;">Tomar foto</button>
+        </div>
+    </div>`;
+    document.body.appendChild(ov);
+
+    const video = document.getElementById("videoSelfieNivan");
+    const imagen = document.getElementById("imagenSelfieNivan");
+    const error = document.getElementById("errorSelfieNivan");
+    const boton = document.getElementById("tomarSelfieNivan");
+    let flujo = null, foto = null;
+
+    function cerrar() { if (flujo) flujo.getTracks().forEach(function(t) { t.stop(); }); ov.remove(); }
+    function usar(dataUrl) {
+        if (destino === "registro") { fotosRegistroNivan.rostro = dataUrl; codigoSelfieRegistroNivan = { codigo: r.codigo, vence: r.vence, firma: r.firma }; }
+        else { fotosVerifNuevasNivan.rostro = dataUrl; codigoSelfieVerifNivan = { codigo: r.codigo, vence: r.vence, firma: r.firma }; }
+        const aviso = document.getElementById(destino === "registro" ? "okFotoReg_rostro" : "okFoto_rostro");
+        if (aviso) aviso.textContent = "✓ Selfie cargada (código " + r.codigo + ")";
+        cerrar();
+    }
+    function mostrarFoto(dataUrl) {
+        foto = dataUrl;
+        if (flujo) flujo.getTracks().forEach(function(t) { t.stop(); });
+        video.style.display = "none"; imagen.src = dataUrl; imagen.style.display = "block";
+        boton.textContent = "Usar esta foto";
+    }
+
+    document.getElementById("cancelarSelfieNivan").onclick = cerrar;
+    async function abrirCamara() {
+        error.style.display = "none";
+        try {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");
+            flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+            video.srcObject = flujo; video.style.display = "block";
+            boton.textContent = "Tomar foto";
+        } catch (e) {
+            flujo = null;
+            const denegado = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+            error.textContent = denegado
+                ? "NIVAN necesita permiso para usar la cámara. Activalo desde los ajustes del sitio (el candado al lado de la dirección) y tocá \"Reintentar cámara\". La selfie tiene que sacarse en el momento: no se puede subir desde la galería."
+                : "No pudimos abrir la cámara. Cerrá otras apps que la estén usando o probá con otro navegador, y tocá \"Reintentar cámara\". La selfie no se puede subir desde la galería.";
+            error.style.display = "block";
+            boton.textContent = "Reintentar cámara";
+        }
+    }
+    boton.onclick = function() {
+        if (foto) { usar(foto); return; }
+        if (flujo && video.videoWidth) {
+            const lado = Math.min(1280, Math.max(video.videoWidth, video.videoHeight));
+            const escala = lado / Math.max(video.videoWidth, video.videoHeight);
+            const c = document.createElement("canvas");
+            c.width = Math.round(video.videoWidth * escala); c.height = Math.round(video.videoHeight * escala);
+            c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+            mostrarFoto(c.toDataURL("image/jpeg", 0.8));
+        } else {
+            abrirCamara();
+        }
+    };
+
+    abrirCamara();
+}
+
 function limpiarFotoNivan(idInput, idAviso, almacen, clave) {
     const input = document.getElementById(idInput);
     if (input) input.value = "";
@@ -281,7 +365,9 @@ function abrirEstadoVerificacionNivan() {
         ${FOTOS_VERIFICACION_NIVAN.map(function(f) {
             return `<div class="campoFotoVerifNivan">
                 <label>${escaparHTMLNivan(f.titulo)}</label>
-                <input type="file" id="fotoVerif_${f.clave}" accept="image/*"${f.clave === "rostro" ? ' capture="user"' : ''} onchange="elegirFotoVerificacionNivan('${f.clave}', this)">
+                ${f.clave === "rostro"
+                    ? `<button type="button" class="botonAgregarGuardadoNivan" onclick="abrirSelfieVerificacionNivan('perfil')">📷 Sacarme la selfie con el código</button>`
+                    : `<input type="file" id="fotoVerif_${f.clave}" accept="image/*" onchange="elegirFotoVerificacionNivan('${f.clave}', this)">`}
                 <span class="okFotoNivan" id="okFoto_${f.clave}"></span>
             </div>`;
         }).join("")}
@@ -299,6 +385,7 @@ function abrirEstadoVerificacionNivan() {
                 cuerpo = `<div class="estadoVerificacionNivan"><strong>Sin verificar</strong><br><span>Mientras no cargues tu ${nombreDocumentoNivan()} no vas a poder comprar. Podés cargarlo ahora o más tarde.</span></div>${formulario}`;
     }
     fotosVerifNuevasNivan = {};
+    codigoSelfieVerifNivan = null;
     abrirPanelPrivacidadNivan(`
         <button type="button" class="botonVolverPanelLateral" onclick="cerrarPrivacidadSeguridadNivan(); abrirPerfilLateral();">← Volver</button>
         <div class="tituloPagina" style="padding:0;">
@@ -348,13 +435,14 @@ async function enviarVerificacionNivan() {
     const boton = document.getElementById("botonEnviarVerifNivan");
     if (boton) { boton.disabled = true; boton.textContent = "Enviando…"; }
 
-    const r = await apiNivan("/api/verificacion", { fotos: fotos });
+    const r = await apiNivan("/api/verificacion", { fotos: fotos, codigo: codigoSelfieVerifNivan });
     if (boton) { boton.disabled = false; boton.textContent = "Enviar para revisión"; }
     if (!usuarioActual || usuarioActual.id !== idUsuario) return;
     if (!r.ok) { alert(r.error); return; }
 
     actualizarUsuarioListaNivan(idUsuario, { verificacion: r.verificacion });
     fotosVerifNuevasNivan = {};
+    codigoSelfieVerifNivan = null;
     alert("Recibimos tus fotos. Vas a poder vender cuando las revisemos y las aprobemos. Te avisamos.");
     abrirEstadoVerificacionNivan();
 }

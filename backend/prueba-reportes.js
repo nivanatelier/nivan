@@ -16,8 +16,19 @@ function pedir(metodo, ruta, cuerpo, cookie) {
         r.on('error', mal); if (d !== null) r.write(d); r.end();
     });
 }
-const post = function (ruta, cuerpo, cookie) { return pedir('POST', ruta, cuerpo || {}, cookie); };
+// Publicar exige haber aceptado la cláusula de envío gratis a cargo del vendedor (Argentina y Uruguay): acá se acepta sola.
+const post = async function (ruta, cuerpo, cookie) {
+    let r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    if (ruta === '/api/publicaciones/guardar' && r.e === 403 && r.j && r.j.clausulaEnvio) {
+        await pedir('POST', '/api/vendedor/clausula-envio', { acepto: true }, cookie);
+        r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    }
+    return r;
+};
 const get = function (ruta, cookie) { return pedir('GET', ruta, undefined, cookie); };
+// La selfie de verificación lleva un código que emite el servidor: acá se pide solo.
+async function conCodigo(b) { const c = await post('/api/verificacion/codigo', {}); return Object.assign({}, b, { codigo: { codigo: c.j.codigo, vence: c.j.vence, firma: c.j.firma } }); }
+
 let fallos = 0;
 function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + JSON.stringify(x))); if (!c) fallos++; }
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -32,11 +43,11 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
     const repo = r.c;
     r = await post('/api/registro', { aceptoTerminos: true, nombre: 'Repor Dos', email: 'repo2' + t + '@gmail.com', password: pw, pais: 'UY' });
     const repo2 = r.c;
-    await post('/api/verificacion', { fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }, vend);
+    await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }), vend);
     r = await post('/api/publicaciones/guardar', { publicacion: { id: 'pend1', nombre: 'Pendiente', precio: 100, pais: 'UY', medios: [] } }, vend);
     chequear('(preparación) con la verificación pendiente NO puede publicar → 403', r.e === 403, r);
     await post('/api/admin/entrar', { clave: CLAVE }, admin);
-    await post('/api/admin/verificacion/resolver', { usuarioId: idVend, decision: 'aprobada' }, admin);
+    await post('/api/admin/verificacion/resolver', { usuarioId: idVend, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     await post('/api/admin/salir', {}, admin);
     r = await post('/api/publicaciones/guardar', { publicacion: { id: 'rep1', nombre: 'Campera sospechosa', precio: 100, pais: 'UY', medios: [] } }, vend);
     chequear('(preparación) la vendedora publicó', r.e === 200, r);

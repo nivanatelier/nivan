@@ -56,7 +56,7 @@
             const nota = document.createElement("small");
             nota.id = "notaPagoTempNivan";
             nota.className = "notaPagoTempNivan";
-            nota.textContent = "Pagás por transferencia a la cuenta de NIVAN. Cuando confirmes la compra te mostramos el alias. Tu pedido se confirma al verificar el pago.";
+            nota.textContent = "Pagás por transferencia a la cuenta de NIVAN. Cuando confirmes la compra te mostramos el alias. Tu pedido se confirma al verificar el pago. NIVAN retiene el dinero un mes y no se lo libera al vendedor hasta entonces: durante ese mes podés pedir devoluciones y reembolsos; después ya no podés reclamar.";
             sel.parentNode.appendChild(nota);
         }
     }
@@ -76,11 +76,12 @@
             return `<div class="pagoTempNivan verificando"><strong>⏳ Estamos verificando tu pago</strong><p>Recibimos tu comprobante. En pocos minutos lo confirmamos y tu pedido queda confirmado.</p></div>`;
         }
         if (pt.estado === "confirmado") {
-            const extra = pt.liberado || pt.devuelto ? "" : "";
+            const extra = pt.liberado || pt.devuelto || !(Number(pt.liberarEl) > 0) ? ""
+                : `<p>NIVAN retiene tu dinero hasta el <b>${fecha(pt.liberarEl, pais)}</b>. Hasta esa fecha podés pedir una devolución o un reembolso desde Mis compras. Después, el dinero se le libera al vendedor y ya no podés reclamar.</p>`;
             return `<div class="pagoTempNivan confirmado"><strong>✅ Pago confirmado</strong>${extra}</div>`;
         }
         if (pt.estado === "vencido") {
-            return `<div class="pagoTempNivan"><strong>⌛ Pedido cancelado por falta de pago</strong><p>No recibimos tu comprobante dentro de las ${esc(pt.horasLimite || 48)} horas. Si todavía lo querés, hacé una nueva compra.</p></div>`;
+            return `<div class="pagoTempNivan"><strong>⌛ Pedido cancelado por falta de pago</strong><p>No recibimos tu comprobante dentro de las ${esc(pt.horasLimite || 24)} horas. Si todavía lo querés, hacé una nueva compra.</p></div>`;
         }
         const rechazo = pt.estado === "rechazado"
             ? `<p class="rechazoPagoTempNivan">⚠️ No pudimos verificar tu pago${pt.motivo ? ": " + esc(pt.motivo) : "."}</p>` : "";
@@ -101,10 +102,22 @@
         </div>`;
     }
 
+    // Explica de dónde sale el monto que cobra el vendedor: total del pedido menos la comisión de NIVAN.
+    function detalleComisionNivan(p, pt) {
+        if (pt.comisionMonto == null || pt.netoMonto == null) return "";
+        // ENVÍOS: la comisión es solo sobre los productos; el envío que pagó el vendedor se le devuelve aparte.
+        if (pt.envioReconocido > 0) {
+            return `<p class="notaPagoTempNivan">Productos ${plata(p, pt.productosMonto)} − comisión de NIVAN ${esc(pt.comisionPorcentaje || "")}% (${plata(p, pt.comisionMonto)}) + envío que pagaste ${plata(p, pt.envioReconocido)} = ${plata(p, pt.netoMonto)}.</p>
+            <p class="notaPagoTempNivan">La comisión es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones. El envío es un monto aproximado: si te salió más barato, la diferencia es tuya.</p>`;
+        }
+        return `<p class="notaPagoTempNivan">Total del pedido ${plata(p, p.total)} − comisión de NIVAN ${esc(pt.comisionPorcentaje || "")}% (${plata(p, pt.comisionMonto)}) = ${plata(p, pt.netoMonto)}.</p>
+            <p class="notaPagoTempNivan">La comisión es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.${p.envioTipo && p.envioGratis ? " Este pedido tuvo envío gratis: el envío lo pagás vos y no se te devuelve, como aceptaste al crear tu tienda." : ""}</p>`;
+    }
+
     function bloqueVendedor(p, pt) {
         if (pt.estado !== "confirmado") return "";
         const pais = paisPedido(p), uy = pais === "UY";
-        if (pt.liberado) return `<div class="pagoTempNivan confirmado"><strong>💸 Dinero liberado</strong><p>Te transferimos el pago${pt.liberadoEn ? " el " + fecha(pt.liberadoEn, pais) : ""}.</p></div>`;
+        if (pt.liberado) return `<div class="pagoTempNivan confirmado"><strong>💸 Dinero liberado</strong><p>Te transferimos ${pt.netoMonto != null ? "<b>" + plata(p, pt.netoMonto) + "</b>" : "el pago"}${pt.liberadoEn ? " el " + fecha(pt.liberadoEn, pais) : ""}.</p>${detalleComisionNivan(p, pt)}</div>`;
         if (pt.devuelto) return `<div class="pagoTempNivan"><strong>↩️ Pago devuelto al comprador</strong></div>`;
         const id = idSeguro(p.id);
         const cuenta = pt.cobro && pt.cobro.cuenta;
@@ -114,6 +127,8 @@
         return `<div class="pagoTempNivan confirmado">
             <strong>💰 Pago confirmado por NIVAN</strong>
             <p>Por seguridad, el dinero se te libera el <b>${fecha(pt.liberarEl, pais)}</b>. Lo transferimos ${uy ? "al alias o la cuenta" : "al CVU o alias"} que cargues acá.</p>
+            <p class="notaPagoTempNivan">Durante ese mes el comprador puede pedir devoluciones y reembolsos. Si se aprueba uno antes de la fecha, el dinero se le devuelve al comprador. Pasada la fecha, el comprador ya no puede reclamar.</p>
+            ${pt.netoMonto != null ? `<p class="notaPagoTempNivan">Vas a recibir <b>${plata(p, pt.netoMonto)}</b>.</p>` : ""}${detalleComisionNivan(p, pt)}
             ${estado}
             <input type="text" class="campoCobroTempNivan" placeholder="${uy ? "Alias o cuenta (podés poner el banco)" : "CVU (22 números) o alias"}" autocomplete="off" autocapitalize="off" maxlength="60">
             <button type="button" class="accionPedidoNivan" onclick="guardarCobroTemporalNivan('${id}', this)">${cuenta ? "Actualizar cuenta" : "Guardar cuenta"}</button>
@@ -182,6 +197,8 @@
             lector.readAsDataURL(archivo);
         });
     }
+
+    window.comprimirComprobanteNivan = comprimirImagen;   // lo usa también el cobro de planes premium (19-herramientas-premium.js)
 
     window.subirComprobanteTemporalNivan = function (numeroPedido, boton) {
         if (!hayCuenta()) { alert("Iniciá sesión para continuar."); return; }

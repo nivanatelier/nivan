@@ -15,8 +15,19 @@ function pedir(metodo, ruta, cuerpo, cookie) {
         r.on('error', mal); if (d !== null) r.write(d); r.end();
     });
 }
-const post = function (ruta, cuerpo, cookie) { return pedir('POST', ruta, cuerpo || {}, cookie); };
+// Publicar exige haber aceptado la cláusula de envío gratis a cargo del vendedor (Argentina y Uruguay): acá se acepta sola.
+const post = async function (ruta, cuerpo, cookie) {
+    let r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    if (ruta === '/api/publicaciones/guardar' && r.e === 403 && r.j && r.j.clausulaEnvio) {
+        await pedir('POST', '/api/vendedor/clausula-envio', { acepto: true }, cookie);
+        r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    }
+    return r;
+};
 const get = function (ruta, cookie) { return pedir('GET', ruta, undefined, cookie); };
+// La selfie de verificación lleva un código que emite el servidor: acá se pide solo.
+async function conCodigo(b) { const c = await post('/api/verificacion/codigo', {}); return Object.assign({}, b, { codigo: { codigo: c.j.codigo, vence: c.j.vence, firma: c.j.firma } }); }
+
 let fallos = 0;
 function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + JSON.stringify(x))); if (!c) fallos++; }
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -32,7 +43,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     const comp = await reg('Compra Dor', 'compra' + t + '@gmail.com');
     const otro = await reg('Tercero Pers', 'otro' + t + '@gmail.com');
     await post('/api/admin/entrar', { clave: CLAVE }, admin);
-    const aprobar = async function (u) { await post('/api/verificacion', { fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }, u.c); await post('/api/admin/verificacion/resolver', { usuarioId: u.id, decision: 'aprobada' }, admin); };
+    const aprobar = async function (u) { await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }), u.c); await post('/api/admin/verificacion/resolver', { usuarioId: u.id, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin); };
     await aprobar(vend); await aprobar(comp); await aprobar(otro);
     const idPub = 'pt' + t;
     r = await post('/api/publicaciones/guardar', { publicacion: { id: idPub, nombre: 'Campera real', precio: 1000, pais: 'UY', medios: [] } }, vend.c);
@@ -49,7 +60,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [{ id: idPub, cantidad: 2, vendedorId: vend.id }] }, comp.c);
     chequear('compra creada', r.e === 200 && r.j.pedidos.length === 1, r.t);
     const ped = r.j.pedidos[0], numero = r.j.numeroPedido;
-    chequear('estado esperando, total 2000, pago forzado a Transferencia', ped.pagoTemporal && ped.pagoTemporal.estado === 'esperando' && ped.pagoTemporal.totalGrupo === 2000 && ped.pago === 'Transferencia', ped);
+    chequear('estado esperando, total 2000 (desde $U 1.500: envío gratis por Correo Uruguayo, lo cubre el vendedor), pago forzado a Transferencia', ped.pagoTemporal && ped.pagoTemporal.estado === 'esperando' && ped.pagoTemporal.totalGrupo === 2000 && ped.pago === 'Transferencia' && ped.envioTipo === 'correo' && ped.envioComprador === 0 && ped.envioCosto === 0 && ped.envioGratis === true && ped.envio === 'Correo Uruguayo', ped);
     r = await get('/api/pedidos', vend.c);
     chequear('la vendedora todavía NO ve el pedido', r.e === 200 && r.j.pedidos.length === 0, r.t);
     r = await get('/api/pedidos', comp.c);
@@ -137,7 +148,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     console.log('\nLiberación');
     r = await post('/api/admin/pagos-temporal/lista', {}, admin);
     const pl = r.j.porLiberar.find(function (x) { return x.pedidoId === numero; });
-    chequear('aparece en "por liberar" con la cuenta, total y fecha', pl && pl.cuenta === '0000003100012345678901' && pl.total === 2000 && pl.liberarEl > Date.now(), r.t);
+    chequear('aparece en "por liberar" con la cuenta, total y fecha', pl && pl.cuenta === '0000003100012345678901' && pl.total === 2000 && pl.envioReconocido === 0 && pl.productos === 2000 && pl.liberarEl > Date.now(), r.t);
     r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: numero, accion: 'liberado' }, vend.c);
     chequear('la vendedora no puede marcarse como pagada', r.e === 403, r.t);
     r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: numero, accion: 'liberado' }, admin);
@@ -153,7 +164,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     const vend2 = await reg('Vende Dos', 'vende2' + t + '@gmail.com'); await aprobar(vend2);
     await post('/api/publicaciones/guardar', { publicacion: { id: 'b' + t, nombre: 'Pollera', precio: 500, pais: 'UY', medios: [] } }, vend2.c);
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [{ id: idPub, cantidad: 1, vendedorId: vend.id }, { id: 'b' + t, cantidad: 1, vendedorId: vend2.id }] }, comp.c);
-    chequear('se crean 2 pedidos con el mismo total de pago (1500)', r.e === 200 && r.j.pedidos.length === 2 && r.j.pedidos.every(function (p) { return p.pagoTemporal.totalGrupo === 1500; }), r.t);
+    chequear('se crean 2 pedidos con el mismo total de pago (1500 + 210 de envío por cada vendedor = 1920)', r.e === 200 && r.j.pedidos.length === 2 && r.j.pedidos.every(function (p) { return p.pagoTemporal.totalGrupo === 1920; }), r.t);
     const num2 = r.j.numeroPedido;
     r = await post('/api/pagos-temporal/comprobante', { numeroPedido: num2, foto: PNG }, comp.c);
     chequear('un solo comprobante cubre los dos', r.e === 200 && r.j.pedidos.length === 2 && r.j.pedidos.every(function (p) { return p.pagoTemporal.estado === 'verificando'; }), r.t);
@@ -169,6 +180,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
 
     console.log('\nArgentina: otra cuenta de NIVAN y otra validación');
     const idAR = 'ar' + t;
+    await post('/api/vendedor/clausula-envio', { acepto: true }, vend.c);
     r = await post('/api/publicaciones/guardar', { publicacion: { id: idAR, nombre: 'Buzo argentino', precio: 3000, pais: 'AR', medios: [] } }, vend.c);
     chequear('(preparación) publicación de Argentina', r.e === 200, r.t);
     r = await post('/api/pedidos/crear', { pais: 'AR', datos: DATOS, items: [{ id: idAR, cantidad: 1, vendedorId: vend.id }] }, comp.c);
@@ -237,12 +249,33 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     r = await post('/api/pedidos/actualizar', { pedido: pe }, comp.c);
     chequear('(preparación) el comprador lo recibe', r.e === 200 && r.j.pedido.estado === 'entregado', r.t);
     pe = JSON.parse(JSON.stringify(r.j.pedido)); const ahoraR = Date.now();
-    pe.reclamo = { tipo: 'devolucion', motivo: 'Otro motivo', comentario: 'No me quedó', fecha: ahoraR, estado: 'solicitado', respuesta: '', historial: [{ estado: 'solicitado', fecha: ahoraR }] };
+    pe.reclamo = { tipo: 'devolucion', motivo: 'Llegó dañada o con fallas', comentario: 'No me quedó', fecha: ahoraR, estado: 'solicitado', respuesta: '', historial: [{ estado: 'solicitado', fecha: ahoraR }] };
     r = await post('/api/pedidos/actualizar', { pedido: pe }, comp.c);
     chequear('el comprador hace un reclamo', r.e === 200 && r.j.pedido.reclamo && r.j.pedido.reclamo.estado === 'solicitado', r.t);
     r = await post('/api/admin/pagos-temporal/lista', {}, admin);
     const rl = r.j.porLiberar.find(function (x) { return x.pedidoId === idRec; });
     chequear('el panel muestra el reclamo', rl && rl.reclamo && rl.reclamo.tipo === 'devolucion' && rl.reclamo.estado === 'solicitado' && rl.cancelado === false, rl);
+
+    console.log('\nHistorial de devoluciones del comprador (HISTORIAL-DEVOLUCIONES)');
+    chequear('la lista del panel trae el comprador, el motivo y lo que escribió', rl.compradorId === comp.id && rl.reclamo.motivo === 'Llegó dañada o con fallas' && rl.reclamo.comentario === 'No me quedó', rl);
+    r = await post('/api/admin/historial-devoluciones', { usuarioId: comp.id }, admin);
+    chequear('el historial por ID de cuenta muestra su reclamo con el comentario', r.e === 200 && r.j.resumen.reclamos === 1 && r.j.resumen.compras >= 2 && r.j.reclamos[0].comentario === 'No me quedó' && r.j.reclamos[0].estado === 'solicitado' && r.j.cuenta.id === comp.id, r.t);
+    r = await post('/api/admin/historial-devoluciones', { texto: 'compra' + t + '@gmail.com' }, admin);
+    chequear('se busca por email', r.e === 200 && r.j.cuenta && r.j.cuenta.id === comp.id && r.j.reclamos.length === 1, r.t);
+    r = await post('/api/admin/historial-devoluciones', { texto: idRec }, admin);
+    chequear('se busca por número de pedido (llega al comprador de ese pedido)', r.e === 200 && r.j.cuenta && r.j.cuenta.id === comp.id, r.t);
+    r = await post('/api/admin/historial-devoluciones', { texto: 'Compra Dor' }, admin);
+    chequear('se busca por nombre (una persona o varias para elegir)', r.e === 200 && (r.j.cuenta ? r.j.cuenta.id === comp.id : (r.j.coincidencias || []).some(function (x) { return x.id === comp.id; })), r.t);
+    r = await post('/api/admin/historial-devoluciones', { usuarioId: otro.id }, admin);
+    chequear('quien no reclamó tiene el historial vacío', r.e === 200 && r.j.resumen.reclamos === 0 && r.j.reclamos.length === 0, r.t);
+    r = await post('/api/admin/historial-devoluciones', { texto: 'zzzz-no-existe-9' }, admin);
+    chequear('una búsqueda sin resultados da 404', r.e === 404, r.t);
+    r = await post('/api/admin/historial-devoluciones', { texto: 'a' }, admin);
+    chequear('una búsqueda de 1 letra se rechaza (400)', r.e === 400, r.t);
+    r = await post('/api/admin/historial-devoluciones', { usuarioId: comp.id }, comp.c);
+    chequear('el comprador no puede ver historiales (403)', r.e === 403, r.t);
+    r = await post('/api/admin/historial-devoluciones', { usuarioId: comp.id });
+    chequear('sin sesión no responde (401)', r.e === 401, r.t);
     r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idRec, accion: 'liberado' }, admin);
     chequear('liberar con un reclamo abierto pide confirmación explícita (409)', r.e === 409 && /reclamo/.test(r.j.error), r.t);
     r = await post('/api/admin/pagos-temporal/cerrar', { pedidoId: idRec, accion: 'liberado', forzar: true }, admin);

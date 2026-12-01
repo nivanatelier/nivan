@@ -95,7 +95,7 @@ async function guardarVerificacion(id, estado, fotos) {
 async function verificacionesPendientes() {
     return datos.usuarios.filter(function (u) { return u.verificacion && u.verificacion.estado === 'pendiente'; })
         .sort(function (a, b) { return a.verificacion.enviada - b.verificacion.enviada; }).slice(0, 200)
-        .map(function (u) { return { id: u.id, nombre: u.nombre, email: u.email, idPublico: u.idPublico, enviada: u.verificacion.enviada }; });
+        .map(function (u) { return { id: u.id, nombre: u.nombre, email: u.email, idPublico: u.idPublico, enviada: u.verificacion.enviada, codigo: u.verificacion.codigo || '' }; });
 }
 async function fotosVerificacion(id) { return datos.fotosVerif[id] || null; }
 // conservarFotos: al APROBAR las fotos se guardan para que la administración pueda revisarlas o borrarlas después.
@@ -116,6 +116,17 @@ async function borrarTodasLasFotosRevisadas() {
     if (n) guardar();
     return n;
 }
+// Borra las fotos de identidad ya revisadas (no pendientes) cuya revisión es anterior a "limite" (milisegundos). Devuelve cuántas.
+async function borrarFotosRevisadasAntesDe(limite) {
+    let n = 0;
+    Object.keys(datos.fotosVerif).forEach(function (id) {
+        const u = datos.usuarios.find(function (x) { return x.id === id; });
+        const v = u && u.verificacion;
+        if (!u || !v || (v.estado !== 'pendiente' && (v.revisada || 0) < limite)) { delete datos.fotosVerif[id]; n++; }
+    });
+    if (n) guardar();
+    return n;
+}
 async function verificacionesAprobadas() {
     return datos.usuarios.filter(function (u) { return u.verificacion && u.verificacion.estado === 'aprobada'; })
         .sort(function (a, b) { return (a.verificacion.revisada || 0) - (b.verificacion.revisada || 0); })
@@ -126,6 +137,14 @@ async function cuentasConBaneo() {
 }
 async function usuarioPorIdPublico(idPublico) {
     return datos.usuarios.find(function (u) { return u.idPublico === idPublico; }) || null;
+}
+// HISTORIAL-DEVOLUCIONES: busca cuentas por parte del nombre, apodo, ID público o email (para el panel de administración).
+async function usuariosBuscar(texto, limite) {
+    const t = String(texto || '').trim().toLowerCase();
+    if (!t) return [];
+    return datos.usuarios.filter(function (u) {
+        return [u.nombre, u.apodo, u.idPublico, u.email].some(function (c) { return String(c || '').toLowerCase().indexOf(t) >= 0; });
+    }).slice(0, limite || 10);
 }
 async function fijarBaneo(id, baneo) {
     const u = datos.usuarios.find(function (x) { return x.id === id; });
@@ -369,6 +388,21 @@ async function guardarPublicacion(pub) {
     if (i >= 0) datos.publicaciones[i] = pub; else datos.publicaciones.push(pub);
     guardar();
 }
+// STOCK: descuenta unidades. true = descontó, false = no alcanza, null = la publicación no tiene stock numérico (no se controla).
+// Es atómico: no hay ningún "await" entre mirar y descontar.
+function stockNumerico(p) { return !!(p && p.datos && typeof p.datos.stock === 'number' && isFinite(p.datos.stock)); }
+async function publicacionDescontarStock(id, cantidad) {
+    const p = datos.publicaciones.find(function (x) { return x.id === id; });
+    if (!stockNumerico(p)) return null;
+    if (p.datos.stock < cantidad) return false;
+    p.datos.stock -= cantidad; p.actualizada = Date.now(); guardar();
+    return true;
+}
+async function publicacionDevolverStock(id, cantidad) {
+    const p = datos.publicaciones.find(function (x) { return x.id === id; });
+    if (!stockNumerico(p)) return;
+    p.datos.stock += cantidad; p.actualizada = Date.now(); guardar();
+}
 async function eliminarPublicacion(id) {
     datos.publicaciones = datos.publicaciones.filter(function (p) { return p.id !== id; });
     datos.resenias = datos.resenias.filter(function (x) { return x.publicacionId !== id; });
@@ -485,13 +519,14 @@ module.exports = {
     reseniasPublicas: reseniasPublicas, reseniasDeUsuarioEn: reseniasDeUsuarioEn, reseniaPorId: reseniaPorId, crearResenia: crearResenia, borrarResenia: borrarResenia,
     pedidoPorId: pedidoPorId, pedidosDeUsuario: pedidosDeUsuario, pedidosPorEstadoPago: pedidosPorEstadoPago, crearPedidos: crearPedidos, guardarPedido: guardarPedido,
     crearReporte: crearReporte, reportesDeObjetivo: reportesDeObjetivo, contarReportesDeCuenta: contarReportesDeCuenta, cerrarReportes: cerrarReportes,
-    usuarioPorIdPublico: usuarioPorIdPublico, fijarBaneo: fijarBaneo, fijarDesactivada: fijarDesactivada, idsBaneados: idsBaneados,
+    usuarioPorIdPublico: usuarioPorIdPublico, usuariosBuscar: usuariosBuscar, fijarBaneo: fijarBaneo, fijarDesactivada: fijarDesactivada, idsBaneados: idsBaneados,
     tamanoBytes: tamanoBytes,
     publicacionPorId: publicacionPorId, publicacionesDeUsuario: publicacionesDeUsuario, publicacionesPorPais: publicacionesPorPais,
     guardarPublicacion: guardarPublicacion, eliminarPublicacion: eliminarPublicacion,
+    publicacionDescontarStock: publicacionDescontarStock, publicacionDevolverStock: publicacionDevolverStock,
     guardarMedio: guardarMedio, medioPorId: medioPorId, borrarMediosSobrantes: borrarMediosSobrantes,
     eliminarUsuario: eliminarUsuario, guardarPerfil: guardarPerfil, usuariosPublicos: usuariosPublicos,
-    guardarVerificacion: guardarVerificacion, borrarFotosVerificacion: borrarFotosVerificacion, borrarTodasLasFotosRevisadas: borrarTodasLasFotosRevisadas, verificacionesAprobadas: verificacionesAprobadas, cuentasConBaneo: cuentasConBaneo, verificacionesPendientes: verificacionesPendientes,
+    guardarVerificacion: guardarVerificacion, borrarFotosVerificacion: borrarFotosVerificacion, borrarTodasLasFotosRevisadas: borrarTodasLasFotosRevisadas, borrarFotosRevisadasAntesDe: borrarFotosRevisadasAntesDe, verificacionesAprobadas: verificacionesAprobadas, cuentasConBaneo: cuentasConBaneo, verificacionesPendientes: verificacionesPendientes,
     fotosVerificacion: fotosVerificacion, resolverVerificacion: resolverVerificacion,
     dispositivoConocido: dispositivoConocido, registrarDispositivo: registrarDispositivo, borrarDispositivos: borrarDispositivos,
     cambiarPassword: cambiarPassword, borrarSesionesDeUsuario: borrarSesionesDeUsuario,

@@ -16,8 +16,19 @@ function pedir(metodo, ruta, cuerpo, cookie) {
         r.on('error', mal); if (d !== null) r.write(d); r.end();
     });
 }
-const post = function (ruta, cuerpo, cookie) { return pedir('POST', ruta, cuerpo || {}, cookie); };
+// Publicar exige haber aceptado la cláusula de envío gratis a cargo del vendedor (Argentina y Uruguay): acá se acepta sola.
+const post = async function (ruta, cuerpo, cookie) {
+    let r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    if (ruta === '/api/publicaciones/guardar' && r.e === 403 && r.j && r.j.clausulaEnvio) {
+        await pedir('POST', '/api/vendedor/clausula-envio', { acepto: true }, cookie);
+        r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    }
+    return r;
+};
 const get = function (ruta, cookie) { return pedir('GET', ruta, undefined, cookie); };
+// La selfie de verificación lleva un código que emite el servidor: acá se pide solo.
+async function conCodigo(b) { const c = await post('/api/verificacion/codigo', {}); return Object.assign({}, b, { codigo: { codigo: c.j.codigo, vence: c.j.vence, firma: c.j.firma } }); }
+
 let fallos = 0;
 function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + (typeof x === 'string' ? x : JSON.stringify(x)))); if (!c) fallos++; }
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -33,8 +44,8 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     const B = await reg('Beto Compra', 'b' + t + '@gmail.com'), C = await reg('Carla Otra', 'c' + t + '@gmail.com');
     await post('/api/admin/entrar', { clave: CLAVE_ADMIN }, admin.c);
     const aprobar = async function (u) {
-        await post('/api/verificacion', { fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }, u.c);
-        await post('/api/admin/verificacion/resolver', { usuarioId: u.id, decision: 'aprobada' }, admin.c);
+        await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }), u.c);
+        await post('/api/admin/verificacion/resolver', { usuarioId: u.id, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin.c);
     };
     for (const u of [S, S2, B]) await aprobar(u);
     const P1 = 'cp1' + t, P2 = 'cp2' + t, P3 = 'cp3' + t;
@@ -121,22 +132,22 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
 
     console.log('Comprar con cupón: el descuento lo calcula el servidor');
     r = await comprar([item(P1, S.id)], { codigo: 'PROMO10', vendedorId: S.id, descuento: 999999 });
-    chequear('10% de $1000 = $100, aunque la app mande otro monto', r.e === 200 && r.j.pedidos[0].cupon.descuento === 100 && r.j.pedidos[0].total === 900, r.t);
+    chequear('10% de $1000 = $100, aunque la app mande otro monto', r.e === 200 && r.j.pedidos[0].cupon.descuento === 100 && r.j.pedidos[0].total === 1110, r.t);
     r = await comprar([item(P1, S.id)], { codigo: 'GRANDE', vendedorId: S.id, descuento: 1 });
-    chequear('Un descuento mayor al total nunca pasa del subtotal ($1000)', r.e === 200 && r.j.pedidos[0].cupon.descuento === 1000 && r.j.pedidos[0].total === 0, r.t);
+    chequear('Un descuento mayor al total nunca pasa del subtotal ($1000)', r.e === 200 && r.j.pedidos[0].cupon.descuento === 1000 && r.j.pedidos[0].total === 210, r.t);
     r = await comprar([item(P2, S.id)], { codigo: 'SOLOP1', vendedorId: S.id, descuento: 200 });
     chequear('Cupón de una sola publicación con otra publicación → 409', r.e === 409, r.t);
     r = await comprar([item(P1, S.id), item(P2, S.id)], { codigo: 'SOLOP1', vendedorId: S.id, descuento: 200 });
-    chequear('Con esa publicación en el carrito: $200 de $1500', r.e === 200 && r.j.pedidos[0].cupon.descuento === 200 && r.j.pedidos[0].total === 1300, r.t);
+    chequear('Con esa publicación en el carrito: $200 de $1500', r.e === 200 && r.j.pedidos[0].cupon.descuento === 200 && r.j.pedidos[0].total === 1510, r.t);
     r = await comprar([item(P3, S2.id)], { codigo: 'PROMO10', vendedorId: S2.id, descuento: 30 });
     chequear('Cupón de una tienda en un carrito de otra tienda → 409', r.e === 409, r.t);
     r = await comprar([item(P1, S.id), item(P3, S2.id)], { codigo: 'PUBLICO5', vendedorId: S.id, descuento: 0 });
     const pedS = r.j.pedidos.find(function (p) { return p.vendedorId === S.id; }), pedS2 = r.j.pedidos.find(function (p) { return p.vendedorId === S2.id; });
-    chequear('Con dos tiendas en el carrito, solo descuenta la de ese cupón (5% de $1000)', r.e === 200 && pedS.cupon.descuento === 50 && pedS2.cupon === null && pedS2.total === 300, r.t);
+    chequear('Con dos tiendas en el carrito, solo descuenta la de ese cupón (5% de $1000)', r.e === 200 && pedS.cupon.descuento === 50 && pedS2.cupon === null && pedS2.total === 510, r.t);
     r = await comprar([item(P1, S.id)], { codigo: 'NOEXISTE', vendedorId: S.id, descuento: 100 });
     chequear('Cupón que no existe → 409 (no se compra con un descuento inventado)', r.e === 409, r.t);
     r = await comprar([item(P1, S.id)], null);
-    chequear('Sin cupón: precio normal', r.e === 200 && r.j.pedidos[0].total === 1000 && r.j.pedidos[0].cupon === null, r.t);
+    chequear('Sin cupón: precio normal (1000 + envío Correo Uruguayo 210)', r.e === 200 && r.j.pedidos[0].total === 1210 && r.j.pedidos[0].cupon === null, r.t);
 
     console.log('Usos');
     r = await comprar([item(P1, S.id)], { codigo: 'UNICO', vendedorId: S.id });

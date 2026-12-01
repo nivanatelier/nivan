@@ -249,7 +249,7 @@ La app sabe cuáles son esas cuentas por `GET /api/admins` (solo ids, nunca emai
 - Rutas: `POST /api/conjuntos/cambiar` (colección `bloqueos`), `GET /api/conjuntos?coleccion=bloqueos`,
   `GET /api/solicitudes`, `POST /api/solicitudes/enviar|cancelar|responder`.
 - Prueba: `node prueba-bloqueos.js` (con el servidor corriendo con una carpeta de datos nueva).
-- Todavía no se hace cumplir el bloqueo en las compras (pedidos): la app ya esconde el perfil, pero el servidor no lo impide.
+- **También se hace cumplir en las compras**: si cualquiera de las dos personas bloqueó a la otra, el servidor rechaza el pedido con un 403 ("No podés comprarle a este vendedor"), aunque alguien modifique la app. Está cubierto en `prueba-pedidos.js`.
 
 ## Cupones de descuento (en el servidor)
 - Archivo de la app: `js/40-cupones-servidor.js`. Las claves de siempre (`nivanCupones` y `nivanCuponesGuardados_<id>`) pasan a ser una copia de lo que el servidor le muestra a cada persona.
@@ -291,7 +291,53 @@ No usa librerías externas: el servidor firma con VAPID y cifra cada aviso (`bac
 - Si la clienta no sube foto, el mail sale como siempre. El mail dice "Foto de referencia: adjunta" cuando hay una.
 - Prueba: `node prueba-medida-foto.js` (levanta su propio servidor y un "Brevo" falso).
 
+## Stock (se descuenta al comprar)
+
+Antes el stock era solo un número que se mostraba: comprar no lo tocaba y se podía vender más de lo publicado. Ahora lo controla el servidor:
+
+- **Al comprar** (`POST /api/pedidos/crear`) se descuenta de cada publicación la cantidad pedida. Es atómico en la base (en PostgreSQL es una sola sentencia `UPDATE`): si dos personas piden la última unidad a la vez, solo una se la lleva y la otra recibe un 409.
+- **Si no alcanza**, no se crea ningún pedido y no se descuenta nada (si el carrito tenía varias prendas, lo ya descontado se devuelve). El mensaje dice cuántas unidades quedan o que se agotó.
+- **La misma prenda en dos líneas del carrito** (por ejemplo dos talles) se suma antes de comparar con el stock.
+- **Si el pedido se cancela, el stock vuelve**: cuando lo cancela el vendedor y cuando vence sin pago (el barrido de `pagos-temporal`). Un pedido cancelado no se puede cancelar de nuevo, así que no se devuelve dos veces.
+- **No cambia**: las publicaciones sin stock numérico (muy viejas) y los productos del catálogo base (sin vendedor) no se controlan, como antes. Una publicación en 0 sigue visible con "Sin stock por ahora".
+- Al guardar una publicación, el servidor deja el stock como entero entre 0 y 10000.
+- Una devolución o reembolso aprobado por reclamo **no** devuelve stock solo (la prenda puede volver dañada): la vendedora ajusta el stock a mano desde su publicación.
+- En la app, después de comprar (o si el servidor rechaza por stock) se vuelve a bajar el stock actualizado.
+
+Archivos: `stock.js` (lógica), `db-archivo.js` y `db-postgres.js` (`publicacionDescontarStock` / `publicacionDevolverStock`), `server.js` y `pagos-temporal.js`. Prueba: `prueba-stock.js` (con el servidor sin las variables de pago, como `prueba-pedidos.js`) y el apartado de stock en `prueba-vencimiento.js`.
+
+## Envíos (Argentina)
+
+El método de envío dejó de ser solo una etiqueta: ahora tiene costo y se le reconoce al vendedor. Por ahora solo Argentina (Uruguay queda como estaba, sin costo de envío).
+
+- **El comprador elige** envío a una **sucursal** de la empresa de envíos o a su **domicilio**.
+- **Envío gratis desde $100.000** en productos, ya con el cupón descontado. Se mira **por pedido** (cada vendedor despacha su propio paquete). Si no llega, el comprador paga el envío (**$16.000 a sucursal, $18.000 a domicilio**) y se suma al total que transfiere a NIVAN.
+- **El vendedor ve qué envío eligió el comprador** y lo paga él a la empresa que prefiera. Si el comprador pagó el envío (pedido de menos de $100.000), **NIVAN se lo devuelve junto con el pago de la venta** cuando se lo libera (a los 30 días, después de que todo salió bien): el monto aproximado del tipo de envío elegido; si al vendedor le sale más barato, se queda con la diferencia. **Si el envío fue gratis (pedido de $100.000 o más), lo cubre el vendedor y NIVAN NO se lo devuelve.**
+- **Cuenta que se le transfiere** = productos − comisión del 15% + envío que se le devuelve (0 si el envío fue gratis). **La comisión se calcula solo sobre los productos**, no sobre el envío. El panel de pagos (`/admin-pagos.html`) y los avisos al vendedor muestran ese desglose.
+- **Cláusula del envío gratis a cargo del vendedor (Argentina).** Antes de crear su tienda o de publicar, el vendedor tiene que aceptar que el envío gratis desde $100.000 lo cubre él (cuadro en `js/44-clausula-envio.js`; también está en los Términos, sección 11, y se avisa en el formulario de Mi tienda). El servidor guarda quién la aceptó, cuándo y qué versión (colección `clausulaEnvio`, `GET/POST /api/vendedor/clausula-envio`) y **`/api/publicaciones/guardar` rechaza con 403 (`clausulaEnvio: true`) las publicaciones de Argentina de quien no la aceptó**. Uruguay no la pide. Si se cambia el texto, subir `VERSION_CLAUSULA_ENVIO` en `server.js` y `VERSION` en `js/44-clausula-envio.js`: todos tendrán que aceptarla de nuevo. Los vendedores que ya tenían publicaciones antes de este cambio la aceptan la próxima vez que publiquen o editen una publicación.
+- **Cambiar los montos sin tocar código** (en Render → Environment): `ENVIO_AR_GRATIS_DESDE` (100000), `ENVIO_AR_SUCURSAL` (16000) y `ENVIO_AR_DOMICILIO` (18000). La app los lee de `GET /api/envios`.
+- En el pedido se guardan `envioTipo` (`sucursal`/`domicilio`), `envioCosto` (lo que se le devuelve al vendedor; 0 si el envío fue gratis), `envioAprox` (cuánto cuesta aproximadamente el envío elegido), `envioComprador` (lo que pagó el comprador, 0 si fue gratis), `envioGratis` y `productosTotal`. `total` es lo que paga el comprador (productos + envío). Los pedidos viejos no tienen esos campos y se calculan como siempre.
+- En Argentina el servidor exige elegir sucursal o domicilio (400 si no). El valor viejo `Retiro` de versiones anteriores de la app se toma como sucursal.
+
+Archivos: `envios.js` (reglas), `server.js` (`/api/pedidos/crear` y `/api/envios`), `pagos-temporal.js` (`desglose`), `js/43-envios.js` (checkout y bloque del vendedor), `admin-pagos.js`. Pruebas: `prueba-envios.js` (con el pago por transferencia activado, como se explica arriba de ese archivo) y `prueba-envios-app.js` (código de la app, sin servidor).
+
 ## Pagos temporal (transferencia manual)
+
+### Plazo para devoluciones y reembolsos = el mes de retención
+El comprador puede pedir devolución o reembolso **mientras NIVAN retiene el dinero**: hasta `pagoTemporal.liberarEl` (30 días desde que se confirma el pago). Pasada esa fecha ya no puede reclamar. Si el pedido no tiene pago retenido, el plazo es de 30 días desde la entrega.
+- Lo controla el servidor (`DIAS_RECLAMO` en `server.js`, al guardar el pedido) y también la app (`finReclamoPedidoNivan` en `js/02-pedidos.js`).
+- Se avisa: en el checkout (`js/42-pagos-temporal.js`), en el pedido del comprador y del vendedor, en la notificación de "Pago confirmado" (comprador) y "Venta confirmada" (vendedor), en el cuadro de reclamo y en los términos (cláusulas 10 y 12, Argentina y Uruguay).
+- Si se cambia `PAGO_TEMP_DIAS`, el plazo cambia solo, pero el texto de los términos dice "30 días" y hay que cambiarlo a mano.
+
+
+### Compra protegida y prendas a medida
+- **Cada publicación** muestra "🛡️ Compra protegida: si no llega como esperabas podés solicitar una devolución o reembolso" (`js/11-interfaz-resenas.js`). Cubre prendas con fallas o distintas de lo publicado; no cubre el arrepentimiento.
+- **Motivos de reclamo permitidos** (`MOTIVOS_RECLAMO` en `server.js` y `MOTIVOS_RECLAMO_NIVAN` en `js/02-pedidos.js`): "No es lo que pedí", "Llegó dañada o con fallas", "Me llegó otro talle del que pedí". Los motivos de preferencia ("No me gustó", "Otro motivo") ya no existen.
+- **Prendas a medida: sin devolución.** Un pedido donde todas las prendas son talle "A medida" no admite reclamo (lo rechaza el servidor y la app esconde los botones). Se avisa en la publicación, con una confirmación al agregarla al carrito y en los términos (cláusulas 9 y 12).
+- **Cada caso se cierra una sola vez**: un pedido admite un solo reclamo. Cuando queda rechazado o reembolsado, el comprador no puede volver a reclamar ese pedido, ni borrar el reclamo para hacer otro.
+- Si un pedido mezcla prendas a medida con otras, se puede reclamar, pero las a medida no entran (el servidor no distingue cuál prenda reclama el comprador).
+- Prueba: `prueba-pedidos.js` (apartado "Compra protegida").
+
 Módulo **temporal** (`pagos-temporal.js`) para cobrar por transferencia a un alias/CVU único de NIVAN hasta tener Mercado Pago. Todo lo suyo está marcado `PAGOS-TEMPORAL` para sacarlo fácil (ver el encabezado del archivo).
 
 **Cada país tiene su propia cuenta de NIVAN** (se muestra la del país del pedido):
@@ -305,7 +351,11 @@ Módulo **temporal** (`pagos-temporal.js`) para cobrar por transferencia a un al
 
 `PAGO_TEMP_DIAS` = días hasta liberar (igual para los dos países, por defecto 30). Un país sin alias sigue comprando como siempre.
 
-`PAGO_TEMP_HORAS` = horas que tiene el comprador para subir el comprobante (por defecto 48, mínimo 1, máximo 720). Pasado ese plazo el pedido se cancela solo, queda como "cancelado por falta de pago" y el comprador recibe un aviso. El vendedor nunca lo ve. Si NIVAN rechaza un comprobante, el plazo vuelve a empezar desde el rechazo. El servidor revisa cada 10 minutos y también al intentar subir un comprobante tarde. Los pedidos que ya estaban esperando antes de activar esto también vencen, contando desde que se crearon.
+`PAGO_TEMP_HORAS` = horas que tiene el comprador para subir el comprobante (por defecto 24, mínimo 1, máximo 720). Pasado ese plazo el pedido se cancela solo, queda como "cancelado por falta de pago" y el comprador recibe un aviso. El vendedor nunca lo ve. Si NIVAN rechaza un comprobante, el plazo vuelve a empezar desde el rechazo. El servidor revisa cada 10 minutos y también al intentar subir un comprobante tarde. Los pedidos que ya estaban esperando antes de activar esto también vencen, contando desde que se crearon.
+
+Comisión: el panel de pagos calcula el 15% de NIVAN sobre el total de cada pedido, igual para Argentina y Uruguay. En cada pago por liberar muestra cuánto transferirle al vendedor (total menos comisión), y al marcarlo como liberado guarda ese monto y le avisa al vendedor. Si cambiás el porcentaje, hay que cambiar `COMISION_PORCENTAJE` en `pagos-temporal.js` y el texto de los términos. Los pedidos cancelados, que se devuelven al comprador, muestran el total completo sin comisión.
+
+Aviso de pagos listos: cuando llega la fecha de liberación de un pago, las cuentas de `ADMIN_EMAILS` reciben una notificación con el resumen (cuántos pagos y a cuántos les falta la cuenta del vendedor), con push si lo tienen activado. Al tocarla se abre el panel de pagos. Si siguen pendientes se recuerda una vez por día. Los pedidos cancelados, que hay que devolver, no entran en este aviso.
 La cuenta que carga el vendedor: en Argentina CVU/CBU de 22 números o alias; en Uruguay alias o número de cuenta (se puede agregar el banco).
 
 Panel para el equipo: **`/admin-pagos.html`** (misma sesión de administradora y clave que el panel de identidades). Ahí se confirman o rechazan los comprobantes (se ve el alias del país donde tenía que llegar la plata) y se marcan los pagos como liberados al vendedor o devueltos al comprador.
@@ -322,3 +372,38 @@ Flujo: compra → "esperando" → el comprador sube el comprobante → "verifica
 | `POST /api/admin/pagos-temporal/cerrar` | admin | `{pedidoId, accion: liberado/devuelto}`. |
 
 Prueba: `PAGO_TEMP_ALIAS=nivan.pagos PAGO_TEMP_ALIAS_UY=nivan.uy ... node server.js` y `node prueba-pagos-temporal.js` (ver el encabezado de la prueba).
+
+## Historial de devoluciones por persona (HISTORIAL-DEVOLUCIONES)
+
+Cada compra con reclamo (devolución o reembolso) queda guardada en el pedido, con el motivo, el comentario que escribió el comprador y la respuesta del vendedor. El panel arma el historial de cada persona a partir de sus pedidos (no se guarda nada aparte y los pedidos no se borran).
+
+- En `admin-pagos.html`: sección **Historial de devoluciones por persona** (buscar por nombre, ID, email o número de pedido) y, dentro de cada pedido con reclamo, el comentario de ese reclamo + todos los reclamos anteriores del comprador.
+- Ruta: `POST /api/admin/historial-devoluciones` (solo admin con el panel desbloqueado): `{texto}` o `{usuarioId}`.
+- Marca una señal de atención ("⚠️") si tiene 3 o más reclamos, o si la mitad o más de sus compras tiene reclamo (`historialDevolucionesDe` en `server.js`).
+- Prueba: está dentro de `prueba-pagos-temporal.js`.
+- El DNI no se puede buscar: Nivan guarda solo las fotos del documento, no el número.
+
+## Envío en Uruguay (Correo Uruguayo)
+
+- Uruguay tiene un solo envío, por **Correo Uruguayo**, de **$U 210** fijos (se cambia con la variable `ENVIO_UY_CORREO` en Render). No hay elección de sucursal/domicilio.
+- **Envío gratis desde $U 1.500** en productos por pedido (ya con el cupón descontado; se cambia con `ENVIO_UY_GRATIS_DESDE`). Igual que en Argentina, lo cubre el vendedor: NIVAN no se lo devuelve. Por eso en Uruguay el vendedor también tiene que aceptar la cláusula de envío gratis antes de crear su tienda o publicar (el servidor responde 403 con `clausulaEnvio: true` si falta).
+- Si el pedido no llega a $U 1.500, lo paga el comprador (se suma al total que transfiere a NIVAN) y NIVAN se lo devuelve al vendedor junto con el pago de la venta. La comisión se calcula solo sobre los productos.
+- Al vendedor se le avisa (en el pedido y en el aviso de pago confirmado) que despache por Correo Uruguayo: con otra empresa puede salirle más caro y NIVAN solo reconoce $U 210.
+- Los pedidos de Uruguay hechos antes de este cambio quedan como estaban (sin envío).
+- El servidor ignora lo que mande la app como método de envío en Uruguay: siempre es Correo Uruguayo a $U 210 (gratis desde $U 1.500). Código: `backend/envios.js` y `js/43-envios.js`.
+
+## Verificación de identidad: documento repetido, motivos y borrado automático
+
+- **Número de documento al aprobar:** quien revisa escribe el número que figura en la foto (6 a 10 números; puntos y espacios no cuentan). El número **no se guarda**: solo una huella (HMAC con `DNI_SECRETO`). Si el mismo documento ya está verificado en otra cuenta, el servidor responde 409 y dice cuál; no se puede aprobar dos veces.
+- **Se libera** al cancelar la identidad o cuando la persona elimina su cuenta. Con un **baneo permanente** la huella se conserva: esa persona no puede volver a verificarse con el mismo documento.
+- **Motivos de rechazo** listados en el panel (`admin-verificaciones.js`, `MOTIVOS_RECHAZO`): se elige por número o se escribe uno propio. La persona ve el motivo y puede volver a subir las fotos.
+- **Borrado automático:** las fotos de una identidad ya revisada se borran solas a los `VERIF_FOTOS_DIAS` días (7 por defecto; `0` = no borrar solas). Las pendientes nunca se borran. Las de un rechazo se borran al instante, como antes. La identidad sigue aprobada: solo se borran las fotos.
+- Variables en Render: `DNI_SECRETO` (el blueprint la genera sola; si la cambiás, los documentos ya verificados dejan de detectarse como repetidos) y `VERIF_FOTOS_DIAS`.
+- Prueba del reinicio y la limpieza de códigos: `node prueba-codigo-reinicio.js` (levanta su propio servidor, tarda ~30 s).
+- Prueba: `prueba-identidad.js` (para ver el borrado automático levantá el servidor con `VERIF_FOTOS_DIAS=0.00001`).
+
+## Selfie con código
+- Al sacarse la selfie, la app abre la cámara frontal y muestra un número de 4 cifras que **emite el servidor** (`POST /api/verificacion/codigo`): la persona lo escribe en un papel y lo sostiene junto a su cara. La selfie **solo se puede sacar con la cámara en el momento**: no hay selector de archivos ni galería. Si el navegador no deja abrir la cámara, la app explica cómo dar el permiso y ofrece "Reintentar cámara".
+- El código vale 60 minutos, va firmado y se usa **una sola vez**: una foto vieja o de otra persona no puede tenerlo. `POST /api/verificacion` responde 400 si falta, venció, fue modificado o ya se usó. Los códigos usados se guardan en la base (colección `codigoVerifUsado`), así que **un reinicio del servidor no permite reusarlos**; los ya vencidos se borran solos (barrido cada 10 minutos). La firma usa `DNI_SECRETO`: si la cambiás, los códigos que estaban pidiendo las personas en ese momento dejan de servir (piden uno nuevo).
+- Quien revisa ve el código en cada solicitud del panel y confirma que sale en la foto; si no, rechaza con el motivo "En la selfie no se ve el código…". Al **aprobar** el código se guarda junto con las fotos, así que también se ve en "Identidades aceptadas → Ver fotos"; al rechazar o cancelar las fotos se borran y el código también.
+- Funciona en el registro y en "Estado de verificación". Si el registro tarda más de 60 minutos, las fotos no se envían y se piden de nuevo desde Privacidad y seguridad.

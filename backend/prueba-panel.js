@@ -3,8 +3,17 @@
 'use strict';
 const BASE = process.env.BASE || 'http://127.0.0.1:' + (process.env.PORT || 3000);
 const CLAVE = process.env.ADMIN_CLAVE || 'ClaveDelPanel123';
-async function post(ruta, b, cookie) { const r = await fetch(BASE + ruta, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: cookie || '' }, body: JSON.stringify(b || {}) }); const sc = r.headers.get('set-cookie'); return { e: r.status, j: await r.json().catch(() => ({})), c: sc ? sc.split(';')[0] : null }; }
+async function post(ruta, b, cookie) {
+    // Publicar exige aceptar la cláusula de envío gratis a cargo del vendedor: acá se acepta sola.
+    const r0 = await post1(ruta, b, cookie);
+    if (ruta === '/api/publicaciones/guardar' && r0.e === 403 && r0.j && r0.j.clausulaEnvio) { await post1('/api/vendedor/clausula-envio', { acepto: true }, cookie); return post1(ruta, b, cookie); }
+    return r0;
+}
+async function post1(ruta, b, cookie) { const r = await fetch(BASE + ruta, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: cookie || '' }, body: JSON.stringify(b || {}) }); const sc = r.headers.get('set-cookie'); return { e: r.status, j: await r.json().catch(() => ({})), c: sc ? sc.split(';')[0] : null }; }
 async function get(ruta, cookie) { const r = await fetch(BASE + ruta, { headers: { cookie: cookie || '' } }); return { e: r.status, j: await r.json().catch(() => ({})) }; }
+// La selfie de verificación lleva un código que emite el servidor: acá se pide solo.
+async function conCodigo(b) { const c = await post('/api/verificacion/codigo', {}); return Object.assign({}, b, { codigo: { codigo: c.j.codigo, vence: c.j.vence, firma: c.j.firma } }); }
+
 let fallos = 0; function chk(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + x)); if (!c) fallos++; }
 const FOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 (async () => {
@@ -14,8 +23,8 @@ const FOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ
     async function persona(nombre) { const x = await post('/api/registro', { aceptoTerminos: true, nombre, email: nombre.toLowerCase().replace(/\s/g, '') + '@gmail.com', password: pw, pais: 'UY' }); return { c: x.c, id: x.j.usuario.id }; }
     async function verificada(nombre) {
         const p = await persona(nombre);
-        await post('/api/verificacion', { fotos: { dniFrente: FOTO, dniDorso: FOTO, rostro: FOTO } }, p.c);
-        await post('/api/admin/verificacion/resolver', { usuarioId: p.id, decision: 'aprobada' }, admin);
+        await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: FOTO, dniDorso: FOTO, rostro: FOTO } }), p.c);
+        await post('/api/admin/verificacion/resolver', { usuarioId: p.id, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
         return p;
     }
     const A = await verificada('Vendedora Uno'), B = await verificada('Vendedora Dos'), C = await verificada('Vendedora Tres');
@@ -41,7 +50,7 @@ const FOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ
 
     console.log('\nBorrar todas');
     const D = await persona('Otra Vendedora'), P = D;
-    await post('/api/verificacion', { fotos: { dniFrente: FOTO, dniDorso: FOTO, rostro: FOTO } }, P.c);
+    await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: FOTO, dniDorso: FOTO, rostro: FOTO } }), P.c);
     r = await post('/api/admin/verificacion/borrar-todas', {}, B.c);
     chk('cuenta común no puede → 403', r.e === 403);
     r = await post('/api/admin/verificacion/borrar-todas', {}, admin);
@@ -72,8 +81,8 @@ const FOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ
     chk('sale de la lista de aprobadas', !r.j.aprobadas.some(x => x.id === B.id));
     r = await post('/api/admin/verificacion/cancelar', { usuarioId: B.id }, admin);
     chk('cancelar de nuevo → 404', r.e === 404);
-    await post('/api/verificacion', { fotos: { dniFrente: FOTO, dniDorso: FOTO, rostro: FOTO } }, B.c);
-    await post('/api/admin/verificacion/resolver', { usuarioId: B.id, decision: 'aprobada' }, admin);
+    await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: FOTO, dniDorso: FOTO, rostro: FOTO } }), B.c);
+    await post('/api/admin/verificacion/resolver', { usuarioId: B.id, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     r = await get('/api/publicaciones?pais=UY');
     chk('al aceptarla de nuevo, la publicación vuelve a verse (no se borró)', (r.j.publicaciones || []).some(p => p.id === 'pb1'));
 

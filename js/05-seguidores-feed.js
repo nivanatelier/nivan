@@ -1540,6 +1540,10 @@ document.getElementById("confirmarCompraBtn").addEventListener("click", async fu
     });
     botonConfirmar.disabled = false;
     botonConfirmar.textContent = textoBotonConfirmar;
+    // STOCK: el servidor descontó las unidades (o rechazó la compra por falta de stock): se baja el stock actualizado.
+    if ((respuestaPedido.ok || respuestaPedido.estado === 409) && typeof window.actualizarPublicacionesNivan === "function") {
+        try { window.actualizarPublicacionesNivan(); } catch (e) {}
+    }
     if (!respuestaPedido.ok) {
         alert(respuestaPedido.error);
         return;
@@ -1550,6 +1554,10 @@ document.getElementById("confirmarCompraBtn").addEventListener("click", async fu
     incorporarPedidosServidorNivan(pedidosCreados);
 
     const totalNumerico = pedidosCreados.reduce(function(acum, p) { return acum + p.total; }, 0);
+    // ENVÍOS: lo que cobró el servidor por el envío (0 = gratis) y el método tal como quedó guardado.
+    const hayEnvioCobrado = pedidosCreados.some(function(p) { return !!p.envioTipo; });
+    const envioCobrado = pedidosCreados.reduce(function(acum, p) { return acum + (Number(p.envioComprador) || 0); }, 0);
+    const textoMetodoEnvio = hayEnvioCobrado && typeof textoEnvioNivan === "function" ? textoEnvioNivan(pedidosCreados[0], "venta") : envio;
     const descuentoReal = pedidosCreados.reduce(function(acum, p) { return acum + (p.cupon ? p.cupon.descuento : 0); }, 0);
     const cuponConfirmado = (cuponUsado && descuentoReal > 0) ? { codigo: cuponUsado.codigo, vendedorId: cuponUsado.vendedorId, descuento: descuentoReal } : null;
 
@@ -1574,12 +1582,13 @@ document.getElementById("confirmarCompraBtn").addEventListener("click", async fu
             <p><strong>Correo:</strong> ${email}</p>
             <p><strong>Teléfono:</strong> ${telefono}</p>
             <p><strong>Entrega:</strong> ${direccion}, ${ciudad}, CP ${codigoPostal}</p>
-            <p><strong>Método de envío:</strong> ${envio}</p>
+            <p><strong>Método de envío:</strong> ${escaparHTMLNivan(textoMetodoEnvio)}</p>
             <p><strong>Método de pago:</strong> ${pago}</p>
             <hr>
             <h3>Productos</h3>
             <ul>${productosComprados}</ul>
             ${cuponConfirmado ? `<p>Cupón <strong>${escaparHTMLNivan(cuponConfirmado.codigo)}</strong>: -${simboloMonedaNivan()}${formatearDineroNivan(cuponConfirmado.descuento)}</p>` : ""}
+            ${hayEnvioCobrado ? `<p>Envío: ${envioCobrado > 0 ? simboloMonedaNivan() + formatearDineroNivan(envioCobrado) : "<strong>gratis</strong>"}</p>` : ""}
             <h2>Total: ${simboloMonedaNivan()}${formatearDineroNivan(totalNumerico)}</h2>
             <p class="notaComprobante">Este es un comprobante de compra de NIVAN y no reemplaza una factura fiscal.</p>
             ${pago === "Mercado Pago" ? `<button type="button" class="botonComprobante" onclick="iniciarPagoMercadoPago('${numeroPedido}', ${totalNumerico})">💳 Pagar ahora</button>` : ""}

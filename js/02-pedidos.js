@@ -580,6 +580,12 @@ function abrirNotificacion(idNotificacion) {
         return;
     }
 
+    // Aviso solo para administración: pagos listos para liberar (PAGOS-TEMPORAL).
+    if (notificacion.tipo === "pagoLiberar") {
+        window.location.href = "admin-pagos.html";
+        return;
+    }
+
     if (notificacion.tipo === "venta" && notificacion.pedidoId) {
         abrirGestionPedidosNivan();
         return;
@@ -713,10 +719,12 @@ function obtenerImagenItemPedidoNivan(item) {
 }
 
 // Empresa y código de seguimiento que el vendedor cargó al despachar (opcional).
-function textoSeguimientoPedidoNivan(p) {
+function textoSeguimientoPedidoNivan(p, modo) {
     const s = p.seguimiento;
     if (!s || (!s.codigo && !s.empresa)) return "";
-    return `<span>📮 ${[s.empresa, s.codigo].filter(Boolean).map(escaparHTMLNivan).join(" · ")}</span>`;
+    const nota = modo === "compra" && s.codigo
+        ? `<small>Hacé el seguimiento en la web de ${escaparHTMLNivan(s.empresa || (p.pais === "UY" ? "Correo Uruguayo" : "la empresa de envíos"))} con este código. NIVAN no hace el seguimiento dentro de la app.</small>` : "";
+    return `<span>📮 ${[s.empresa, s.codigo].filter(Boolean).map(escaparHTMLNivan).join(" · ")}${nota ? "<br>" + nota : ""}</span>`;
 }
 
 function generarTarjetaPedidoNivan(p, modo) {
@@ -768,20 +776,20 @@ function generarTarjetaPedidoNivan(p, modo) {
         ? `
             <span>👤 Comprador: ${escaparHTMLNivan(p.compradorNombre)}</span>
             <span>📍 Entrega: ${escaparHTMLNivan(p.direccion)}, ${escaparHTMLNivan(p.ciudad)}, CP ${escaparHTMLNivan(p.codigoPostal)}</span>
-            <span>🚚 ${escaparHTMLNivan(p.envio)} · 💳 ${escaparHTMLNivan(p.pago)}</span>
+            <span>🚚 ${escaparHTMLNivan(textoEnvioNivan(p, "venta"))} · 💳 ${escaparHTMLNivan(p.pago)}</span>
             ${textoSeguimientoPedidoNivan(p)}
         `
         : `
             <span>🏪 Vendido por ${escaparHTMLNivan(p.vendedorNombre)}</span>
             <span>📍 ${escaparHTMLNivan(p.direccion)}, ${escaparHTMLNivan(p.ciudad)}</span>
-            <span>🚚 ${escaparHTMLNivan(p.envio)} · 💳 ${escaparHTMLNivan(p.pago)}</span>
-            ${textoSeguimientoPedidoNivan(p)}
+            <span>🚚 ${escaparHTMLNivan(textoEnvioNivan(p, "compra"))} · 💳 ${escaparHTMLNivan(p.pago)}</span>
+            ${textoSeguimientoPedidoNivan(p, "compra")}
         `;
 
     let accion = "";
 
     if (modo === "venta" && (p.estado === "pendiente" || p.estado === "preparando" || p.estado === "listo")) {
-        accion = `<button type="button" class="accionPedidoNivan" onclick="cambiarEstadoPedidoNivan('${p.id}', 'enviado')">🚚 Marcar como enviado</button>`;
+        accion = `<button type="button" class="accionPedidoNivan" onclick="typeof abrirDespacharGestionNivan === 'function' ? abrirDespacharGestionNivan('${p.id}') : cambiarEstadoPedidoNivan('${p.id}', 'enviado')">🚚 Marcar como enviado</button>`;
     } else if (modo === "compra" && p.estado !== "entregado" && p.estado !== "cancelado" && (!p.vendedorId || p.estado === "enviado")) {
         accion = `<button type="button" class="accionPedidoNivan" onclick="cambiarEstadoPedidoNivan('${p.id}', 'entregado')">✅ Ya lo recibí</button>`;
     }
@@ -812,7 +820,7 @@ function generarTarjetaPedidoNivan(p, modo) {
         const idSeguro = escaparHTMLNivan(p.id);
         botonChat = `<div class="accionesPedidoFilaNivan">
             <button type="button" class="principalNivan" onclick="accionPedidoTarjetaNivan('${idSeguro}', 'chat')">💬 Chatear con el vendedor</button>
-            ${p.reclamo ? "" : `<div class="derechaAccionesNivan">
+            ${p.reclamo || soloAMedidaPedidoNivan(p) ? "" : `<div class="derechaAccionesNivan">
                 <button type="button" onclick="accionPedidoTarjetaNivan('${idSeguro}', 'devolucion')">↩️ Devolución</button>
                 <button type="button" onclick="accionPedidoTarjetaNivan('${idSeguro}', 'reembolso')">💸 Reembolso</button>
             </div>`}
@@ -833,6 +841,7 @@ function generarTarjetaPedidoNivan(p, modo) {
             <div class="datosPedidoNivan">${datos}</div>
             <div class="totalPedidoNivan"><span>Total</span><span>${simboloMonedaNivan(p.pais)}${formatearDineroNivan(p.total)}</span></div>
             ${calificacionHTML}
+            ${/* ENVÍOS */ modo === "venta" && typeof bloqueEnvioVendedorNivan === "function" ? bloqueEnvioVendedorNivan(p) : ""}
             ${/* PAGOS-TEMPORAL */ typeof bloquePagoTemporalNivan === "function" ? bloquePagoTemporalNivan(p, modo) : ""}
             ${reclamoHTMLNivan(p, modo)}
             ${accion}
@@ -846,11 +855,19 @@ function generarTarjetaPedidoNivan(p, modo) {
 // ==============================
 // pedido.reclamo = { tipo: "devolucion"|"reembolso", motivo, comentario, fecha,
 //   estado: "solicitado"|"aprobado"|"rechazado"|"completado", respuesta, historial }
-// Solo el comprador de un pedido entregado, dentro de DIAS_RECLAMO_NIVAN días.
+// Solo el comprador de un pedido entregado, durante el mes en que NIVAN retiene el dinero (hasta pagoTemporal.liberarEl).
+// Pasado ese mes el dinero se le libera al vendedor y ya no se puede reclamar.
 // "completado" lo marca el vendedor: el dinero todavía no se mueve desde la app.
 
-const DIAS_RECLAMO_NIVAN = 10;
-const MOTIVOS_RECLAMO_NIVAN = ["No es lo que pedí", "Llegó dañada o con fallas", "Talle incorrecto", "No me gustó", "Otro motivo"];
+const DIAS_RECLAMO_NIVAN = 30;
+// Compra protegida: solo cubre lo que no llegó como se esperaba. No hay motivos de arrepentimiento ("no me gustó", etc.).
+const MOTIVOS_RECLAMO_NIVAN = ["No es lo que pedí", "Llegó dañada o con fallas", "Me llegó otro talle del que pedí"];
+
+// Las prendas a medida no tienen devolución. Un pedido solo de prendas a medida no admite reclamo.
+function soloAMedidaPedidoNivan(p) {
+    const it = p && Array.isArray(p.items) ? p.items : [];
+    return it.length > 0 && it.every(function(x) { return String(x && x.talle).trim().toLowerCase() === "a medida"; });
+}
 const ESTADOS_RECLAMO_NIVAN = {
     solicitado: { icono: "⏳", texto: "Solicitud enviada" },
     aprobado: { icono: "✅", texto: "Aprobada" },
@@ -864,9 +881,20 @@ function fechaEntregadoPedidoNivan(p) {
     return h.length ? h[h.length - 1].fecha : p.fecha;
 }
 
+// Hasta cuándo se puede reclamar: el día en que NIVAN le libera el dinero al vendedor (un mes después de confirmar el pago).
+// Si el pedido no tiene pago retenido, 30 días desde la entrega.
+function finReclamoPedidoNivan(p) {
+    const l = p && p.pagoTemporal ? Number(p.pagoTemporal.liberarEl) : 0;
+    return l > 0 ? l : fechaEntregadoPedidoNivan(p) + DIAS_RECLAMO_NIVAN * 24 * 60 * 60 * 1000;
+}
+
+function fechaFinReclamoNivan(p) {
+    return new Date(finReclamoPedidoNivan(p)).toLocaleDateString("es-" + ((typeof paisNivan === "function" && paisNivan() === "UY") ? "UY" : "AR"), { day: "numeric", month: "long", year: "numeric" });
+}
+
 function puedeReclamarPedidoNivan(p) {
-    return p.estado === "entregado" && !!p.vendedorId && !!p.compradorId && !p.reclamo &&
-        (Date.now() - fechaEntregadoPedidoNivan(p)) <= DIAS_RECLAMO_NIVAN * 24 * 60 * 60 * 1000;
+    return p.estado === "entregado" && !!p.vendedorId && !!p.compradorId && !p.reclamo && !soloAMedidaPedidoNivan(p) &&
+        Date.now() <= finReclamoPedidoNivan(p);
 }
 
 function reclamoHTMLNivan(p, modo) {
@@ -888,6 +916,9 @@ function reclamoHTMLNivan(p, modo) {
         aviso = "<p>Enviá la prenda de vuelta al vendedor. Podés coordinarlo por el chat del pedido.</p>";
     }
 
+    // Cada caso se resuelve una sola vez: cerrado, no se puede volver a reclamar ese pedido.
+    if (r.estado === "rechazado" || r.estado === "completado") aviso += "<p>Caso cerrado: no se puede volver a reclamar este pedido.</p>";
+
     return `<div class="calificacionPedidoNivan">
         <strong>${est.icono} ${titulo}: ${est.texto}</strong>
         <p>Motivo: ${escaparHTMLNivan(r.motivo)}</p>
@@ -900,10 +931,12 @@ function reclamoHTMLNivan(p, modo) {
 
 // Por qué un pedido no admite todavía (o ya) una devolución o un reembolso.
 function mensajeNoPuedeReclamarPedidoNivan(p) {
+    if (soloAMedidaPedidoNivan(p)) return "Las prendas a medida no tienen devolución ni reembolso, porque se confeccionan especialmente para vos.";
+    if (p.reclamo && (p.reclamo.estado === "rechazado" || p.reclamo.estado === "completado")) return "Este caso ya está cerrado: no se puede volver a reclamar este pedido.";
     if (p.reclamo) return "Ya enviaste una solicitud de devolución o reembolso para este pedido. Podés ver cómo va en Mis compras.";
     if (!p.vendedorId || !p.compradorId) return "Esta compra es del catálogo de NIVAN: no tiene un vendedor al que pedirle una devolución o un reembolso.";
-    if (p.estado !== "entregado") return "Vas a poder pedir la devolución o el reembolso cuando el pedido esté entregado. Desde ahí tenés " + DIAS_RECLAMO_NIVAN + " días.";
-    return "Pasaron más de " + DIAS_RECLAMO_NIVAN + " días desde la entrega: ya no se puede pedir una devolución ni un reembolso.";
+    if (p.estado !== "entregado") return "Vas a poder pedir la devolución o el reembolso cuando el pedido esté entregado, durante el mes en que NIVAN retiene el dinero (hasta el " + fechaFinReclamoNivan(p) + ").";
+    return "Ya pasó el mes en que se podía reclamar (terminó el " + fechaFinReclamoNivan(p) + "): el dinero se le liberó al vendedor y ya no se puede pedir una devolución ni un reembolso.";
 }
 
 function abrirReclamoNivan(idPedido, tipoInicial) {
@@ -933,7 +966,7 @@ function abrirReclamoNivan(idPedido, tipoInicial) {
     overlay.innerHTML = `
         <div class="cajaCalifNivan">
             <h3>Devolución o reembolso</h3>
-            <p class="subCalifNivan">Pedido ${escaparHTMLNivan(p.id)} · tenés ${DIAS_RECLAMO_NIVAN} días desde la entrega.</p>
+            <p class="subCalifNivan">Pedido ${escaparHTMLNivan(p.id)} · podés pedirlo hasta el ${fechaFinReclamoNivan(p)}. Después de esa fecha ya no se puede reclamar. Cubre prendas con fallas o distintas de lo publicado, no el arrepentimiento. Cada caso se cierra una sola vez.</p>
             <select id="tipoReclamoNivan" style="${estiloCampo}">
                 <option value="devolucion"${tipoInicial !== "reembolso" ? " selected" : ""}>Quiero devolver la prenda</option>
                 <option value="reembolso"${tipoInicial === "reembolso" ? " selected" : ""}>Quiero que me reembolsen</option>
@@ -971,7 +1004,7 @@ function enviarReclamoNivan() {
     const motivo = document.getElementById("motivoReclamoNivan").value;
     p.reclamo = {
         tipo: document.getElementById("tipoReclamoNivan").value === "reembolso" ? "reembolso" : "devolucion",
-        motivo: MOTIVOS_RECLAMO_NIVAN.indexOf(motivo) !== -1 ? motivo : "Otro motivo",
+        motivo: MOTIVOS_RECLAMO_NIVAN.indexOf(motivo) !== -1 ? motivo : MOTIVOS_RECLAMO_NIVAN[0],
         comentario: document.getElementById("comentarioReclamoNivan").value.trim().slice(0, 300),
         fecha: ahora,
         estado: "solicitado",
@@ -1125,7 +1158,8 @@ function cambiarEstadoPedidoNivan(idPedido, nuevoEstado) {
             tipo: "pedidoEstado",
             icono: "🚚",
             titulo: "Tu pedido está en camino",
-            texto: `${escaparHTMLNivan(pedido.vendedorNombre)} envió tu pedido ${escaparHTMLNivan(pedido.id)}`,
+            texto: `${escaparHTMLNivan(pedido.vendedorNombre)} envió tu pedido ${escaparHTMLNivan(pedido.id)}.` + (pedido.seguimiento && pedido.seguimiento.codigo
+                ? ` Código de seguimiento: ${escaparHTMLNivan(pedido.seguimiento.codigo)}${pedido.seguimiento.empresa ? " (" + escaparHTMLNivan(pedido.seguimiento.empresa) + ")" : ""}. Seguilo en la web de ${escaparHTMLNivan(pedido.seguimiento.empresa || (pedido.pais === "UY" ? "Correo Uruguayo" : "la empresa de envíos"))}, no dentro de NIVAN.` : ""),
             pedidoId: pedido.id
         });
     }

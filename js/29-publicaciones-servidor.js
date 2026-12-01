@@ -50,6 +50,10 @@
     async function subirUna(pub) {
         const r = await apiNivan("/api/publicaciones/guardar", { publicacion: pub });
         if (!r.ok) {
+            if (r.clausulaEnvio && typeof olvidarClausulaEnvioNivan === "function") {   // falta aceptar el envío gratis a cargo del vendedor
+                olvidarClausulaEnvioNivan(function () { cola = cola.then(function () { return subirUna(pub); }); });
+                return;
+            }
             if (r.estado && r.estado !== 401 && r.estado !== 0 && typeof mostrarToastNivan === "function") {
                 mostrarToastNivan(r.error || "No se pudo publicar.", 4000);
             }
@@ -130,6 +134,7 @@
     };
 
     window.actualizarPublicacionesNivan = bajar;
+    window.actualizarPublicacionesNivan = bajar;   // STOCK: se llama después de comprar para ver el stock que quedó
     window.addEventListener("load", function () { setTimeout(bajar, 600); });
     document.addEventListener("visibilitychange", function () { if (!document.hidden) bajar(); });
     setInterval(function () { if (!document.hidden) bajar(); }, 60000);

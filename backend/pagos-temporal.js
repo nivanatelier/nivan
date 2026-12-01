@@ -12,17 +12,23 @@
 //   2. Toca "Ya pagué" y sube la foto del comprobante → estado "verificando".
 //   3. Una persona de NIVAN lo confirma o lo rechaza desde /admin-pagos.html.
 //   4. Al confirmar: el vendedor recién ahí ve el pedido, recibe un aviso para que cargue su CVU/alias,
-//      y se calcula la fecha de liberación (30 días).
+//      y se calcula la fecha de liberación (30 días). Ese mes es también el plazo del comprador para pedir devolución o reembolso;
+//      pasada esa fecha ya no puede reclamar (lo controlan server.js y js/02-pedidos.js).
 //   5. Pasada la fecha, NIVAN le transfiere y lo marca como "liberado" en el mismo panel.
-//   6. Si el comprador no sube el comprobante a tiempo (48 horas por defecto, PAGO_TEMP_HORAS), el pedido se cancela solo:
+//   6. Si el comprador no sube el comprobante a tiempo (24 horas por defecto, PAGO_TEMP_HORAS), el pedido se cancela solo:
 //      estado "vencido", el pedido queda "cancelado" y el comprador recibe un aviso. El vendedor nunca llegó a verlo.
 //      Lo mismo pasa si NIVAN rechazó el comprobante y el comprador no lo vuelve a subir dentro de ese plazo.
+//   Comisión: NIVAN le cobra al vendedor el 15% del total del pedido (ya con cupones descontados), igual en Argentina y Uruguay,
+//      como dicen los términos. El panel muestra cuánto transferirle: total menos esa comisión.
+//   7. Cuando llega la fecha de liberación de un pago, las cuentas de ADMIN_EMAILS reciben una notificación (y push) con el resumen.
+//      Si siguen pendientes, se les recuerda una vez por día.
 //
 // Cada país tiene su propia cuenta de NIVAN (Argentina y Uruguay no comparten alias):
 //   Argentina: PAGO_TEMP_ALIAS (obligatoria para activarlo), PAGO_TEMP_CVU, PAGO_TEMP_TITULAR, PAGO_TEMP_BANCO
 //   Uruguay:   PAGO_TEMP_ALIAS_UY (obligatoria para activarlo), PAGO_TEMP_CUENTA_UY, PAGO_TEMP_TITULAR_UY, PAGO_TEMP_BANCO_UY
 // Si un país no tiene su alias, ese país sigue comprando como antes (sin pago por transferencia a NIVAN).
 const crypto = require('crypto');
+const stock = require('./stock');   // STOCK: si el pedido se cancela por falta de pago, las unidades vuelven a la publicación
 
 function env(n) { return String(process.env[n] || '').trim(); }
 const CUENTAS = {
@@ -31,7 +37,9 @@ const CUENTAS = {
 };
 const ZONA = { AR: 'America/Argentina/Buenos_Aires', UY: 'America/Montevideo' };
 const DIAS_LIBERACION = Math.max(1, Math.min(120, Math.floor(Number(process.env.PAGO_TEMP_DIAS)) || 30));
-const HORAS_VENCIMIENTO = Math.max(1, Math.min(720, Math.floor(Number(process.env.PAGO_TEMP_HORAS)) || 48));
+const HORAS_VENCIMIENTO = Math.max(1, Math.min(720, Math.floor(Number(process.env.PAGO_TEMP_HORAS)) || 24));
+const RECORDATORIO_ADMIN = 24 * 3600000;       // cada cuánto se le vuelve a avisar al administrador de pagos que siguen sin liberar
+const COMISION_PORCENTAJE = 15;                // comisión de NIVAN sobre cada venta, la misma de los términos y condiciones
 const CADA_BARRIDO = 10 * 60 * 1000;          // cada cuánto se buscan pedidos vencidos
 const COL = 'pagoTemp';                       // colección en la tabla "conjuntos": claves "cola" (por verificar) y "porLiberar"
 const COL_COMP = 'pagoTempComp';              // comprobantes privados: clave "privados" (valor = id de la imagen) y "de:<id>" (valor = quién la subió)
@@ -48,6 +56,21 @@ let ctx = null;
 function paisDe(v) { return v === 'UY' ? 'UY' : 'AR'; }
 function activoPais(pais) { return !!CUENTAS[paisDe(pais)].alias; }
 function activo() { return activoPais('AR') || activoPais('UY'); }       // ¿hay al menos un país con pago por transferencia?
+// Lo que cobra NIVAN y lo que se le transfiere al vendedor, redondeado a centavos.
+// Acepta el pedido (con envío) o solo un número (pedidos sin envío, como antes).
+//   total    = lo que pagó el comprador (productos + envío si lo pagó)
+//   productos = total sin el envío: la comisión se calcula solo sobre esto
+//   envio    = lo que NIVAN le devuelve al vendedor por el envío que despachó (aproximado, haya sido gratis o no para el comprador)
+//   neto     = lo que se le transfiere: productos − comisión + envío
+function desglose(pedido) {
+    const d = pedido && typeof pedido === 'object' ? pedido : { total: pedido };
+    const t = Math.max(0, Number(d.total) || 0);
+    const productos = t - Math.min(t, Math.max(0, Number(d.envioComprador) || 0));
+    const envio = Math.max(0, Number(d.envioCosto) || 0);
+    const comision = Math.round(productos * COMISION_PORCENTAJE) / 100;
+    return { total: t, productos: productos, comision: comision, envio: envio, neto: Math.round((productos - comision + envio) * 100) / 100 };
+}
+function montoTxt(pais, n) { return (paisDe(pais) === 'UY' ? '$U ' : '$ ') + Number(n || 0).toLocaleString(paisDe(pais) === 'UY' ? 'es-UY' : 'es-AR', { maximumFractionDigits: 2 }); }
 function nombreCuenta(pais) { return paisDe(pais) === 'UY' ? 'alias o cuenta bancaria' : 'CVU o alias'; }
 function datosPais(pais) {
     const c = CUENTAS[paisDe(pais)];
@@ -99,6 +122,7 @@ async function cancelarSinPago(grupo, ahora) {
         f.datos.historial = (Array.isArray(f.datos.historial) ? f.datos.historial : []).concat([{ estado: 'cancelado', fecha: ahora }]);
     }
     await guardarTodos(afectados);
+    for (const f of afectados) await stock.devolverDePedido(ctx.db, f.datos);   // STOCK
     const quien = afectados[0].compradorId, numero = afectados[0].datos.numeroPedido || afectados[0].id;
     await avisar(quien, quien, {
         tipo: 'pedidoEstado', icono: '⌛', ambito: 'personal', titulo: 'Cancelamos tu pedido sin pagar',
@@ -132,6 +156,42 @@ async function vencerImpagos(ahora) {
     } finally { barriendo = false; }
 }
 
+// ---- Aviso al administrador: pagos listos para liberar ----
+
+// Cuentas de administración (ADMIN_EMAILS) que existen en la base.
+async function idsAdmins() {
+    const ids = [];
+    for (const email of (ctx.adminEmails || [])) { const u = await ctx.db.usuarioPorEmail(email); if (u && ids.indexOf(u.id) < 0) ids.push(u.id); }
+    return ids;
+}
+
+// Manda un solo resumen con los pagos cuya fecha de liberación ya llegó. A cada pago se le anota cuándo se avisó,
+// así no se repite el aviso hasta que pase RECORDATORIO_ADMIN. Los cancelados no entran: esos son para devolver, no para liberar.
+async function avisarPagosListos(ahora) {
+    ahora = ahora || Date.now();
+    const pendientes = [];
+    for (const id of await leerLista('porLiberar')) {
+        const f = await ctx.db.pedidoPorId(id);
+        const pt = f && f.datos[CAMPO];
+        if (!pt || pt.estado !== 'confirmado' || pt.liberado || pt.devuelto || f.datos.estado === 'cancelado') continue;
+        if (!(Number(pt.liberarEl) > 0) || pt.liberarEl > ahora) continue;
+        if (pt.avisadoAdmin && ahora - pt.avisadoAdmin < RECORDATORIO_ADMIN) continue;
+        pendientes.push(f);
+    }
+    if (!pendientes.length) return 0;
+    const admins = await idsAdmins();
+    if (!admins.length) return 0;
+    const sinCuenta = pendientes.filter(function (f) { return !(f.datos[CAMPO].cobro && f.datos[CAMPO].cobro.cuenta); }).length;
+    const n = pendientes.length;
+    const texto = (n === 1 ? 'Hay 1 pago listo para liberar.' : 'Hay ' + n + ' pagos listos para liberar.') +
+        (sinCuenta ? ' ' + (sinCuenta === 1 ? 'A 1 todavía le falta la cuenta del vendedor.' : 'A ' + sinCuenta + ' todavía les falta la cuenta del vendedor.') : '') + ' Entrá al panel de pagos.';
+    for (const a of admins) await avisar(a, a, { tipo: 'pagoLiberar', icono: '⏰', ambito: 'personal', titulo: 'Pagos listos para liberar', texto: texto });
+    for (const f of pendientes) f.datos[CAMPO] = Object.assign({}, f.datos[CAMPO], { avisadoAdmin: ahora });
+    await guardarTodos(pendientes);
+    console.log('[pagos-temporal] aviso a administración: ' + n + ' pago(s) listo(s) para liberar');
+    return n;
+}
+
 // ---- Ganchos que usa server.js ----
 
 // Antes de guardar los pedidos nuevos: los deja "esperando pago".
@@ -154,8 +214,17 @@ function vista(fila, usuarioId) {
     if (!soyComprador && pt.estado !== 'confirmado') return null;          // el vendedor ve el pedido recién cuando el pago está confirmado
     const copia = Object.assign({}, d);
     const p = Object.assign({}, pt);
-    if (soyComprador) delete p.cobro;                                      // el CVU del vendedor no es asunto del comprador
-    else { delete p.comprobante; delete p.motivo; }                        // y el comprobante del comprador no es asunto del vendedor
+    delete p.avisadoAdmin;                                                 // control interno del aviso a administración
+    if (soyComprador) { delete p.cobro; delete p.liberadoMonto; delete p.comisionMonto; delete p.comisionPorcentaje; }   // el CVU del vendedor y la comisión de NIVAN no son asunto del comprador
+    else {
+        delete p.comprobante; delete p.motivo;                             // el comprobante del comprador no es asunto del vendedor
+        const dg = desglose(d);                                            // en cambio el vendedor sí tiene que saber cuánto va a recibir y por qué
+        p.comisionPorcentaje = COMISION_PORCENTAJE;
+        p.comisionMonto = pt.comisionMonto != null ? pt.comisionMonto : dg.comision;
+        p.netoMonto = pt.liberadoMonto != null ? pt.liberadoMonto : dg.neto;
+        p.productosMonto = dg.productos;                                   // ENVÍOS: productos − comisión + envío que se le devuelve = lo que recibe
+        p.envioReconocido = dg.envio;
+    }
     copia[CAMPO] = p;
     return copia;
 }
@@ -236,8 +305,14 @@ function iniciar(contexto) {
     ctx = contexto;
     const RUTAS = ctx.RUTAS, db = ctx.db, error = ctx.error, responder = ctx.responder;
 
-    // Cada tanto se cancelan los pedidos que nunca se pagaron. Un error acá no tiene que tirar el servidor.
-    const barrer = function () { if (activo()) vencerImpagos().catch(function (e) { console.error('[pagos-temporal] error al vencer pedidos:', e && e.message); }); };
+    // Cada tanto se cancelan los pedidos que nunca se pagaron y se avisa a administración de los pagos listos para liberar.
+    // Un error acá no tiene que tirar el servidor.
+    const barrer = function () {
+        if (!activo()) return;
+        vencerImpagos().catch(function (e) { console.error('[pagos-temporal] error al vencer pedidos:', e && e.message); })
+            .then(function () { return avisarPagosListos(); })
+            .catch(function (e) { console.error('[pagos-temporal] error al avisar pagos listos:', e && e.message); });
+    };
     setTimeout(barrer, 30 * 1000).unref();
     setInterval(barrer, CADA_BARRIDO).unref();
 
@@ -337,10 +412,10 @@ function iniciar(contexto) {
             const pt = f && f.datos[CAMPO];
             if (!pt || pt.estado !== 'confirmado' || pt.liberado || pt.devuelto) { await db.conjuntoQuitar(COL, 'porLiberar', id); continue; }
             const cancelado = f.datos.estado === 'cancelado';
-            const rec = f.datos.reclamo && typeof f.datos.reclamo === 'object' ? { tipo: txt(f.datos.reclamo.tipo, 20), estado: txt(f.datos.reclamo.estado, 20) } : null;
+            const rec = f.datos.reclamo && typeof f.datos.reclamo === 'object' ? { tipo: txt(f.datos.reclamo.tipo, 20), estado: txt(f.datos.reclamo.estado, 20), motivo: txt(f.datos.reclamo.motivo, 100), comentario: txt(f.datos.reclamo.comentario, 400), respuesta: txt(f.datos.reclamo.respuesta, 200) } : null;
             porLiberar.push({
                 cancelado: cancelado, motivoCancelacion: cancelado && f.datos.cancelacion ? txt(f.datos.cancelacion.motivo, 200) : '', reclamo: rec,
-                pedidoId: f.id, numeroPedido: f.datos.numeroPedido, pais: f.datos.pais, rotuloCuenta: datosPais(f.datos.pais).rotuloCuenta, total: f.datos.total, estadoPedido: f.datos.estado,
+                pedidoId: f.id, compradorId: f.compradorId || '', numeroPedido: f.datos.numeroPedido, pais: f.datos.pais, rotuloCuenta: datosPais(f.datos.pais).rotuloCuenta, total: f.datos.total, comisionPorcentaje: COMISION_PORCENTAJE, comision: desglose(f.datos).comision, neto: desglose(f.datos).neto, productos: desglose(f.datos).productos, envioReconocido: desglose(f.datos).envio, envioTipo: f.datos.envioTipo || '', envioGratis: !!f.datos.envioGratis, estadoPedido: f.datos.estado,
                 vendedorNombre: f.datos.vendedorNombre, compradorNombre: f.datos.compradorNombre, liberarEl: pt.liberarEl,
                 cuenta: pt.cobro ? pt.cobro.cuenta : ''
             });
@@ -379,12 +454,14 @@ function iniciar(contexto) {
         await db.conjuntoQuitar(COL, 'cola', numero);
         for (const f of grupo) if (f.vendedorId) await db.conjuntoAgregar(COL, 'porLiberar', f.id);
         // Al comprador: pago confirmado. A cada vendedor: venta confirmada + que pase su CVU/alias.
-        await avisar(quien, quien, { tipo: 'pedidoEstado', icono: '✅', ambito: 'personal', titulo: 'Pago confirmado', texto: 'Confirmamos el pago de tu pedido ' + numero + '. El vendedor ya puede prepararlo.', pedidoId: grupo[0].id });
+        await avisar(quien, quien, { tipo: 'pedidoEstado', icono: '✅', ambito: 'personal', titulo: 'Pago confirmado', texto: 'Confirmamos el pago de tu pedido ' + numero + '. El vendedor ya puede prepararlo. NIVAN retiene el dinero hasta el ' + fechaCorta(liberarEl, grupo[0].pais) + ': hasta esa fecha podés pedir devoluciones y reembolsos desde Mis compras. Después ya no vas a poder reclamar.', pedidoId: grupo[0].id });
         for (const f of grupo) {
             if (!f.vendedorId) continue;
             await avisar(f.vendedorId, quien, {
                 tipo: 'venta', icono: '💰', ambito: 'tienda', titulo: '¡Venta confirmada! Pasanos tu ' + nombreCuenta(f.pais),
-                texto: 'Ya cobramos el pedido ' + f.id + '. Entrá a Mis ventas y cargá tu ' + nombreCuenta(f.pais) + ': por seguridad el dinero se te libera el ' + fechaCorta(liberarEl, f.pais) + ' y te lo transferimos a esa cuenta.',
+                texto: 'Ya cobramos el pedido ' + f.id + '. Entrá a Mis ventas y cargá tu ' + nombreCuenta(f.pais) + ': por seguridad el dinero se te libera el ' + fechaCorta(liberarEl, f.pais) + ' y te lo transferimos a esa cuenta. Hasta esa fecha el comprador puede pedir devoluciones y reembolsos; pasada la fecha ya no puede reclamar.' +
+                    (f.datos.envioTipo && f.datos.envioCosto > 0 ? (f.datos.envioTipo === 'correo' ? ' Enviá el pedido por Correo Uruguayo: pagá el envío vos y te devolvemos ' + montoTxt(f.pais, f.datos.envioCosto) + ' junto con el pago. Si lo mandás con otra empresa y te cobra más, la diferencia la ponés vos.' : ' El comprador eligió envío ' + (f.datos.envioTipo === 'domicilio' ? 'a domicilio' : 'a sucursal') + ': pagá el envío vos y te devolvemos ' + montoTxt(f.pais, f.datos.envioCosto) + ' (aproximado) junto con el pago.')
+                        : f.datos.envioTipo && f.datos.envioGratis ? ' El pedido llegó al envío gratis y ' + (f.datos.envioTipo === 'correo' ? 'va por Correo Uruguayo' : 'el comprador eligió envío ' + (f.datos.envioTipo === 'domicilio' ? 'a domicilio' : 'a sucursal')) + ': el envío lo pagás vos (aprox. ' + montoTxt(f.pais, f.datos.envioAprox) + ') y NIVAN no te lo devuelve, como aceptaste al crear tu tienda.' : ''),
                 pedidoId: f.id
             });
         }
@@ -407,11 +484,12 @@ function iniciar(contexto) {
             if (rec && typeof rec === 'object' && rec.estado !== 'rechazado' && b.forzar !== true) return error(res, 409, 'El comprador tiene un reclamo (' + txt(rec.estado, 20) + ') sobre este pedido. Revisalo antes de liberar.');
         }
         const ahora = Date.now();
-        f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? { liberado: true, liberadoEn: ahora } : { devuelto: true, devueltoEn: ahora });
+        f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? { liberado: true, liberadoEn: ahora, liberadoMonto: desglose(f.datos).neto, comisionMonto: desglose(f.datos).comision, comisionPorcentaje: COMISION_PORCENTAJE } : { devuelto: true, devueltoEn: ahora });
         await guardarTodos([f]);
         await db.conjuntoQuitar(COL, 'porLiberar', f.id);
         if (accion === 'liberado' && f.vendedorId) {
-            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos el pago del pedido ' + f.id + ' a tu cuenta.', pedidoId: f.id });
+            const dg = desglose(f.datos);
+            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos ' + montoTxt(f.pais, dg.neto) + ' por el pedido ' + f.id + '. Productos ' + montoTxt(f.pais, dg.productos) + ' menos ' + montoTxt(f.pais, dg.comision) + ' de comisión de NIVAN (' + COMISION_PORCENTAJE + '%), que es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.' + (dg.envio > 0 ? ' Además te devolvemos ' + montoTxt(f.pais, dg.envio) + ' por el envío que pagaste (si te salió más barato, la diferencia es tuya).' : ''), pedidoId: f.id });
         } else if (accion === 'devuelto') {
             await avisar(f.compradorId, f.compradorId, { tipo: 'pedidoEstado', icono: '↩️', ambito: 'personal', titulo: 'Te devolvimos el dinero', texto: 'Te devolvimos el pago del pedido ' + f.id + '.', pedidoId: f.id });
         }
@@ -420,4 +498,4 @@ function iniciar(contexto) {
     };
 }
 
-module.exports = { vencerImpagos: vencerImpagos, HORAS_VENCIMIENTO: HORAS_VENCIMIENTO, iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };
+module.exports = { datosPais: datosPais, activoPais: activoPais, vencerImpagos: vencerImpagos, avisarPagosListos: avisarPagosListos, HORAS_VENCIMIENTO: HORAS_VENCIMIENTO, iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };

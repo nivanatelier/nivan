@@ -44,6 +44,7 @@ function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? ''
     chequear('La admin no necesita mandar documentos → 400', r.e === 400 && /ya está verificada/.test(r.j.error || ''), r.t);
     r = await post('/api/publicaciones/guardar', { publicacion: { id: 'x' + Date.now(), nombre: 'Prueba', precio: 100 } }, comun);
     chequear('Una cuenta común sin documentos no puede publicar → 403', r.e === 403, r.e + ' ' + r.t.slice(0, 100));
+    await post('/api/vendedor/clausula-envio', { acepto: true }, admin);
     r = await post('/api/publicaciones/guardar', { publicacion: { id: 'x' + Date.now(), nombre: 'Prueba', precio: 100 } }, admin);
     chequear('La admin pasa el control de verificación (no da 403)', r.e !== 403, r.e + ' ' + r.t.slice(0, 100));
 

@@ -18,6 +18,9 @@ function pedir(metodo, ruta, cuerpo, cookie) {
 }
 const post = function (ruta, cuerpo, cookie) { return pedir('POST', ruta, cuerpo || {}, cookie); };
 const get = function (ruta, cookie) { return pedir('GET', ruta, undefined, cookie); };
+// La selfie de verificación lleva un código que emite el servidor: acá se pide solo.
+async function conCodigo(b) { const c = await post('/api/verificacion/codigo', {}); return Object.assign({}, b, { codigo: { codigo: c.j.codigo, vence: c.j.vence, firma: c.j.firma } }); }
+
 let fallos = 0;
 function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + JSON.stringify(x))); if (!c) fallos++; }
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -31,9 +34,10 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
     r = await reg('Vende Argentina', 'v' + t + '@gmail.com', 'AR'); const vend = r.c, idVend = r.j.usuario.id;
     r = await reg('Ana Uruguay', 'a' + t + '@gmail.com', 'UY'); const ana = r.c, mailAna = 'a' + t + '@gmail.com';
     r = await reg('Beto Uruguay', 'b' + t + '@gmail.com', 'UY'); const beto = r.c;
-    await post('/api/verificacion', { fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }, vend);
-    await post('/api/admin/verificacion/resolver', { usuarioId: idVend, decision: 'aprobada' }, admin);
+    await post('/api/verificacion', await conCodigo({ fotos: { dniFrente: PNG, dniDorso: PNG, rostro: PNG } }), vend);
+    await post('/api/admin/verificacion/resolver', { usuarioId: idVend, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     const pub = function (id, pais) { return { publicacion: { id: id, nombre: 'Campera ' + id, precio: 5000, pais: pais || 'AR', categoria: 'Camperas', stock: 5, medios: [] } }; };
+    await post('/api/vendedor/clausula-envio', { acepto: true }, vend);
     r = await post('/api/publicaciones/guardar', pub('b1'), vend);
     chequear('(preparación) la vendedora argentina publicó', r.e === 200, r.j);
     const tablero = async function (pais, ck) { const l = await get('/api/busquedas?pais=' + pais, ck); return l; };

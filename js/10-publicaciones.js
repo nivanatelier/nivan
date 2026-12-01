@@ -1743,6 +1743,7 @@ function publicarProducto() {
     }
     if (!exigirVerificacionNivan()) return;
     if (!exigirSinSuspensionNivan("vender")) return;
+    if (typeof exigirClausulaEnvioNivan === "function" && !exigirClausulaEnvioNivan(publicarProducto)) return;   // envío gratis a cargo del vendedor
 
     const nombre = document.getElementById("nombrePublicacion").value.trim();
     const marca = document.getElementById("marcaPublicacion").value.trim();

@@ -16,8 +16,19 @@ function pedir(metodo, ruta, cuerpo, cookie) {
         r.on('error', mal); if (d !== null) r.write(d); r.end();
     });
 }
-const post = function (ruta, cuerpo, cookie) { return pedir('POST', ruta, cuerpo || {}, cookie); };
+// Publicar exige haber aceptado la cláusula de envío gratis a cargo del vendedor (Argentina y Uruguay): acá se acepta sola.
+const post = async function (ruta, cuerpo, cookie) {
+    let r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    if (ruta === '/api/publicaciones/guardar' && r.e === 403 && r.j && r.j.clausulaEnvio) {
+        await pedir('POST', '/api/vendedor/clausula-envio', { acepto: true }, cookie);
+        r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    }
+    return r;
+};
 const get = function (ruta, cookie) { return pedir('GET', ruta, undefined, cookie); };
+// La selfie de verificación lleva un código que emite el servidor: acá se pide solo.
+async function conCodigo(b) { const c = await post('/api/verificacion/codigo', {}); return Object.assign({}, b, { codigo: { codigo: c.j.codigo, vence: c.j.vence, firma: c.j.firma } }); }
+
 let fallos = 0;
 function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + JSON.stringify(x))); if (!c) fallos++; }
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -38,13 +49,13 @@ const DATOS = { nombre: 'Compra Dora', email: 'compra@gmail.com', telefono: '099
     chequear('No puede publicar → 403', r.e === 403 && /documentación/.test(r.j.error), r.j);
 
     console.log('\nCon la revisión enviada (pendiente)');
-    r = await post('/api/verificacion', { fotos: FOTOS }, vend);
+    r = await post('/api/verificacion', await conCodigo({ fotos: FOTOS }), vend);
     chequear('Envía las fotos → 200', r.e === 200, r);
     r = await post('/api/publicaciones/guardar', pub('v1'), vend);
     chequear('Todavía NO puede publicar → 403 "pendiente de revisión"', r.e === 403 && /pendiente de revisi/.test(r.j.error), r.j);
 
     console.log('\nCuando ustedes la aprueban');
-    r = await post('/api/admin/verificacion/resolver', { usuarioId: idVend, decision: 'aprobada' }, admin);
+    r = await post('/api/admin/verificacion/resolver', { usuarioId: idVend, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     chequear('La aprueban → 200', r.e === 200, r);
     r = await post('/api/publicaciones/guardar', pub('v1'), vend);
     chequear('Ahora sí puede publicar → 200', r.e === 200, r);
@@ -54,7 +65,7 @@ const DATOS = { nombre: 'Compra Dora', email: 'compra@gmail.com', telefono: '099
     console.log('\nRechazada: no vende');
     r = await post('/api/registro', { nombre: 'Otro Vendedor', email: 'o' + t + '@gmail.com', password: pw, pais: 'UY', aceptoTerminos: true });
     const otro = r.c, idOtro = r.j.usuario.id;
-    await post('/api/verificacion', { fotos: FOTOS }, otro);
+    await post('/api/verificacion', await conCodigo({ fotos: FOTOS }), otro);
     await post('/api/admin/verificacion/resolver', { usuarioId: idOtro, decision: 'rechazada', motivo: 'Foto borrosa' }, admin);
     r = await post('/api/publicaciones/guardar', pub('o1'), otro);
     chequear('Con la revisión rechazada tampoco puede publicar → 403', r.e === 403, r.j);
@@ -68,8 +79,8 @@ const DATOS = { nombre: 'Compra Dora', email: 'compra@gmail.com', telefono: '099
     console.log('\nCompras');
     r = await post('/api/registro', { nombre: 'Compra Dora', email: 'c' + t + '@gmail.com', password: pw, pais: 'UY', aceptoTerminos: true });
     const comp = r.c, idComp = r.j.usuario.id;
-    await post('/api/verificacion', { fotos: FOTOS }, comp);
-    await post('/api/admin/verificacion/resolver', { usuarioId: idComp, decision: 'aprobada' }, admin);
+    await post('/api/verificacion', await conCodigo({ fotos: FOTOS }), comp);
+    await post('/api/admin/verificacion/resolver', { usuarioId: idComp, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     r = await post('/api/pedidos/crear', { datos: DATOS, pais: 'UY', items: [{ id: 'v1', vendedorId: idVend, cantidad: 1 }] }, comp);
     chequear('Se puede comprar a un vendedor aprobado → 200', r.e === 200, r.j);
     console.log('\n' + (fallos ? fallos + ' pruebas fallaron.' : 'Todo bien.'));

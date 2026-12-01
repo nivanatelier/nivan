@@ -37,7 +37,7 @@ function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? ''
     chequear('Admin sin la clave → 423 (bloqueado)', r.e === 423 && r.j.bloqueado, r.e);
     r = await pedir('/api/admin/verificacion/ver', { usuarioId: 'x' }, admin);
     chequear('Admin sin la clave no puede ver fotos → 423', r.e === 423, r.e);
-    r = await pedir('/api/admin/verificacion/resolver', { usuarioId: 'x', decision: 'aprobada' }, admin);
+    r = await pedir('/api/admin/verificacion/resolver', { usuarioId: 'x', decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     chequear('Admin sin la clave no puede aprobar → 423', r.e === 423, r.e);
 
     console.log('\nClave');

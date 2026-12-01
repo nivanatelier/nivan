@@ -15,7 +15,15 @@ function pedir(metodo, ruta, cuerpo, cookie) {
         r.on('error', mal); if (d !== null) r.write(d); r.end();
     });
 }
-const post = function (ruta, cuerpo, cookie) { return pedir('POST', ruta, cuerpo || {}, cookie); };
+// Publicar exige haber aceptado la cláusula de envío gratis a cargo del vendedor (Argentina y Uruguay): acá se acepta sola.
+const post = async function (ruta, cuerpo, cookie) {
+    let r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    if (ruta === '/api/publicaciones/guardar' && r.e === 403 && r.j && r.j.clausulaEnvio) {
+        await pedir('POST', '/api/vendedor/clausula-envio', { acepto: true }, cookie);
+        r = await pedir('POST', ruta, cuerpo || {}, cookie);
+    }
+    return r;
+};
 const get = function (ruta, cookie) { return pedir('GET', ruta, undefined, cookie); };
 let fallos = 0;
 function chequear(n, c, x) { console.log((c ? '  ✔ ' : '  ✘ ') + n + (c ? '' : '  →  ' + (typeof x === 'string' ? x : JSON.stringify(x)))); if (!c) fallos++; }

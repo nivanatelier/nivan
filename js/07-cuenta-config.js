@@ -645,13 +645,14 @@ async function registrarUsuario() {
 
         usuarios.push(usuario);
         if (!sinDocumentacion) {
-            const rv = await apiNivan("/api/verificacion", { fotos: fotosRegistroNivan });
+            const rv = await apiNivan("/api/verificacion", { fotos: fotosRegistroNivan, codigo: codigoSelfieRegistroNivan });
             if (!rv.ok) {
                 usuario.verificacion = null;
                 alert("Tu cuenta se creó, pero no pudimos enviar las fotos: " + rv.error + " Enviálas de nuevo desde Privacidad y seguridad.");
             }
         }
         fotosRegistroNivan = {};
+        codigoSelfieRegistroNivan = null;
         guardarUsuariosNivan(usuarios);
         usuarioActual = {
             id: usuario.id,
@@ -1200,6 +1201,14 @@ function aplicarPaisEnPantallaNivan() {
     if (enlaceDefensa) {
         enlaceDefensa.href = d.urlDefensaConsumidor;
         enlaceDefensa.textContent = "Defensa del Consumidor (" + d.nombre + ")";
+    }
+
+    // Pie de página: WhatsApp de soporte del país elegido.
+    const enlaceWhatsapp = document.getElementById("enlaceWhatsappNivan");
+    if (enlaceWhatsapp) {
+        const uy = paisNivan() === "UY";
+        enlaceWhatsapp.href = uy ? "https://wa.me/59894836812" : "https://wa.me/5492646096550";
+        enlaceWhatsapp.textContent = uy ? "+598 94 836 812" : "+54 9 264 609-6550";
     }
 }
 // ==============================

@@ -9,7 +9,8 @@
 // Cada plan se contrata mensual o anual (el anual tiene descuento) y vence el mismo día y a la misma
 // hora en que se contrató.
 // Con un plan activo no se ofrecen los otros: solo se renueva o se cancela.
-// Todo se guarda en este dispositivo, como el resto de la app (clave "nivanPremium").
+// El cobro y la activación del plan los hace el servidor (backend/premium-pagos.js); este dispositivo guarda una copia
+// (clave "nivanPremium") con los anuncios y estadísticas, y se actualiza sola con lo que dice el servidor.
 // ==============================
 const DESCUENTO_ANUAL_NIVAN = 0.2;      // 20% menos que pagar 12 meses sueltos
 const ANUNCIOS_MARKETPLACE_NIVAN = 3;   // publicidades que salen al inicio del Marketplace
@@ -333,6 +334,7 @@ function abrirHerramientasPremiumNivan() {
     vistaPremiumNivan = { modo: "principal", tipo: null };
     renderizarHerramientasPremiumNivan();
     abrirPantallaCompleta("pantallaPremiumNivan");
+    sincronizarPremiumNivan();
 }
 
 function renderizarHerramientasPremiumNivan() {
@@ -341,7 +343,8 @@ function renderizarHerramientasPremiumNivan() {
     else if (vistaPremiumNivan.modo === "mejorar" && suscripcionPremiumNivan(usuarioActual.id)) cont.innerHTML = htmlMejorarPlanPremiumNivan();
     else {
         vistaPremiumNivan = { modo: "principal", tipo: null };
-        cont.innerHTML = htmlPrincipalPremiumNivan();
+        cont.innerHTML = htmlPagoPremiumNivan() + htmlPrincipalPremiumNivan();
+        engancharPagoPremiumNivan(cont);
     }
 
     // En "Mejorar plan" se arranca parado en el plan que ya tenés.
@@ -587,16 +590,7 @@ function mejorarPlanPremiumNivan(idPlan) {
     const dif = precioPeriodoPremiumNivan(nuevo, periodo) - precioPeriodoPremiumNivan(viejo, periodo);
 
     confirmarPremiumNivan(`Vas a mejorar tu plan de ${viejo.nombre} a ${nuevo.nombre} pagando solo la diferencia: ${textoPrecioPremiumNivan(dif)}. Tu plan sigue venciendo el ${fechaHoraPremiumNivan(actual.vence)}. ¿Confirmás?`, function() {
-        if (!cobrarPremiumNivan(dif)) {
-            alert("No se pudo procesar el pago. Probá de nuevo.");
-            return;
-        }
-        actualizarSuscripcionPremiumNivan(function(s) {
-            s.pagado = pagadoPremiumNivan(s) + dif;
-            s.plan = nuevo.id;
-        });
-        mostrarToastNivan("¡Plan mejorado!");
-        volverPremiumNivan();
+        pedirPagoPremiumNivan("mejorar", nuevo.id, periodo);
     }, "Mejorar", true);
 }
 
@@ -757,10 +751,154 @@ function confirmarPremiumNivan(mensaje, alConfirmar, textoAceptar) {
 }
 
 // ---- Contratar, renovar y cancelar ----
-// Único punto de cobro: cuando exista la pasarela de pago real se conecta acá.
-function cobrarPremiumNivan(monto) {
-    return true;
+// ---- Cobro de planes: lo hace el servidor (backend/premium-pagos.js) ----
+// El celular NUNCA activa un plan por su cuenta: pide el pago, el vendedor transfiere y sube el comprobante,
+// una persona de NIVAN lo confirma y recién ahí el servidor activa el plan. Acá solo se copia lo que dice el servidor.
+// TEMPORAL (transferencia manual): al conectar una pasarela real se cambia esta parte; la sincronización queda igual.
+let estadoPagoPremiumNivan = null;     // última respuesta de /api/premium/estado
+let sincronizandoPremiumNivan = false;
+
+function pagoPendientePremiumNivan() {
+    const p = estadoPagoPremiumNivan && estadoPagoPremiumNivan.pago;
+    return p && (p.estado === "esperando" || p.estado === "verificando" || p.estado === "rechazado") ? p : null;
 }
+
+// Copia al celular el plan y el pago que dice el servidor (la verdad está allá). Si no hay conexión no toca nada.
+async function sincronizarPremiumNivan() {
+    if (!usuarioActual || sincronizandoPremiumNivan) return;
+    sincronizandoPremiumNivan = true;
+    try {
+        const r = await apiNivan("/api/premium/estado");
+        if (!r.ok || !usuarioActual) return;
+        const antes = estadoPagoPremiumNivan && estadoPagoPremiumNivan.pago;
+        estadoPagoPremiumNivan = r;
+
+        const premium = leerPremiumNivan();
+        const id = usuarioActual.id;
+        const local = premium[id];
+        const srv = r.suscripcion;
+        let cambio = false;
+        if (srv) {
+            const nueva = Object.assign({ anuncios: {}, stats: {} }, local || {}, { plan: srv.plan, periodo: srv.periodo, inicio: srv.inicio, vence: srv.vence, pais: srv.pais, pagado: srv.pagado });
+            cambio = !local || local.plan !== nueva.plan || local.vence !== nueva.vence || local.pagado !== nueva.pagado;
+            premium[id] = nueva;
+        } else if (local) {
+            delete premium[id];     // el servidor no tiene un plan pago para esta cuenta
+            cambio = true;
+        }
+        if (cambio) {
+            guardarPremiumNivan(premium);
+            refrescarAnunciosPremiumNivan();
+        }
+        const ahora = r.pago;
+        if (antes && ahora && antes.id === ahora.id && antes.estado !== "confirmado" && ahora.estado === "confirmado") {
+            mostrarToastNivan("¡Confirmamos tu pago! Tu plan premium está activo.");
+        }
+        const pantalla = document.getElementById("pantallaPremiumNivan");
+        if (pantalla && pantalla.classList.contains("abierta") && (cambio || JSON.stringify(antes) !== JSON.stringify(ahora))) renderizarHerramientasPremiumNivan();
+    } finally { sincronizandoPremiumNivan = false; }
+}
+
+async function pedirPagoPremiumNivan(tipo, idPlan, periodo) {
+    const r = await apiNivan("/api/premium/solicitar", { tipo: tipo, plan: idPlan, periodo: periodo });
+    if (!r.ok) {
+        alert(r.error || "No se pudo iniciar el pago. Probá de nuevo.");
+        sincronizarPremiumNivan();
+        return;
+    }
+    estadoPagoPremiumNivan = r;
+    vistaPremiumNivan = { modo: "principal", tipo: null };
+    renderizarHerramientasPremiumNivan();
+    const pantalla = document.getElementById("pantallaPremiumNivan");
+    if (pantalla) pantalla.scrollTop = 0;
+}
+
+function htmlPagoPremiumNivan() {
+    const p = pagoPendientePremiumNivan();
+    if (!p) return "";
+    const plan = planPremiumNivan(p.plan);
+    const nombrePlan = plan ? plan.nombre : "premium";
+    const accion = p.tipo === "mejorar" ? "Mejorar a " + nombrePlan : p.tipo === "renovar" ? "Renovar " + nombrePlan + " (" + (p.periodo === "anual" ? "1 año" : "1 mes") + ")" : "Contratar " + nombrePlan + " (" + p.periodo + ")";
+    const simbolo = p.pais === "UY" ? "$U " : "$ ";
+    const monto = simbolo + Number(p.monto).toLocaleString(p.pais === "UY" ? "es-UY" : "es-AR");
+    if (p.estado === "verificando") {
+        return `<div class="pagoTempNivan verificando"><strong>⏳ Estamos verificando tu pago</strong><p>${escaparHTMLNivan(accion)} · ${escaparHTMLNivan(monto)}. Recibimos tu comprobante: apenas lo confirmemos, tu plan queda activo.</p></div>`;
+    }
+    const c = estadoPagoPremiumNivan.cuenta || {};
+    const fila = function(rotulo, valor) {
+        if (!valor) return "";
+        return `<div class="filaPagoTempNivan"><span>${escaparHTMLNivan(rotulo)}</span><b>${escaparHTMLNivan(valor)}</b><button type="button" data-copiar="${escaparHTMLNivan(String(valor))}">Copiar</button></div>`;
+    };
+    const hasta = new Date(p.venceEl).toLocaleString(p.pais === "UY" ? "es-UY" : "es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return `<div class="pagoTempNivan" id="pagoPremiumNivan">
+        <strong>💳 ${p.estado === "rechazado" ? "Volvé a subir tu comprobante" : "Pagá tu plan por transferencia"}</strong>
+        <p>${escaparHTMLNivan(accion)}</p>
+        ${p.estado === "rechazado" ? `<p class="rechazoPagoTempNivan">⚠️ No pudimos verificar tu pago${p.motivo ? ": " + escaparHTMLNivan(p.motivo) : "."}</p>` : ""}
+        <p>Transferí <b>${escaparHTMLNivan(monto)}</b> a esta cuenta de NIVAN:</p>
+        ${fila("Alias", c.alias)}${fila(c.rotuloCuenta || "CVU", c.cvu)}
+        ${c.titular ? `<p class="notaPagoTempNivan">Titular: ${escaparHTMLNivan(c.titular)}${c.banco ? " · " + escaparHTMLNivan(c.banco) : ""}</p>` : ""}
+        <p class="notaPagoTempNivan">Cuando transfieras, tocá “Ya pagué” y subí la foto o captura del comprobante. Tu plan se activa cuando confirmemos que el dinero llegó.</p>
+        <p class="notaPagoTempNivan">⏰ Tenés tiempo hasta el ${escaparHTMLNivan(hasta)} h. Si no pagás, el pedido se cancela solo.</p>
+        <button type="button" class="accionPedidoNivan botonYaPagueNivan" id="botonYaPagoPremiumNivan">✅ Ya pagué</button>
+        <button type="button" class="botonPremiumNivan secundario chico" id="botonCancelarPagoPremiumNivan">Cancelar este pedido</button>
+    </div>`;
+}
+
+// Botones del cuadro de pago (se enganchan después de dibujar la pantalla).
+function engancharPagoPremiumNivan(cont) {
+    const p = pagoPendientePremiumNivan();
+    if (!p) return;
+    cont.querySelectorAll("#pagoPremiumNivan [data-copiar]").forEach(function(b) {
+        b.addEventListener("click", function() {
+            if (typeof copiarPagoTemporalNivan === "function") copiarPagoTemporalNivan(b.getAttribute("data-copiar"));
+        });
+    });
+    const ya = cont.querySelector("#botonYaPagoPremiumNivan");
+    if (ya) ya.addEventListener("click", function() { subirComprobantePremiumNivan(p.id, ya); });
+    const cancelar = cont.querySelector("#botonCancelarPagoPremiumNivan");
+    if (cancelar) cancelar.addEventListener("click", async function() {
+        cancelar.disabled = true;
+        const r = await apiNivan("/api/premium/cancelar-pago", { pagoId: p.id });
+        if (r.ok) { estadoPagoPremiumNivan = r; renderizarHerramientasPremiumNivan(); }
+        else { cancelar.disabled = false; alert(r.error || "No se pudo cancelar el pedido."); }
+    });
+}
+
+function subirComprobantePremiumNivan(pagoId, boton) {
+    const entrada = document.createElement("input");
+    entrada.type = "file";
+    entrada.accept = "image/*";
+    entrada.style.display = "none";
+    document.body.appendChild(entrada);
+    entrada.addEventListener("change", async function() {
+        const archivo = entrada.files && entrada.files[0];
+        entrada.remove();
+        if (!archivo) return;
+        const texto = boton.textContent;
+        boton.disabled = true; boton.textContent = "Subiendo…";
+        try {
+            const foto = await comprimirComprobanteNivan(archivo);
+            const r = await apiNivan("/api/premium/comprobante", { pagoId: pagoId, foto: foto });
+            if (!r.ok) { mostrarToastNivan(r.error || "No se pudo enviar el comprobante.", 5000); return; }
+            estadoPagoPremiumNivan = r;
+            renderizarHerramientasPremiumNivan();
+            mostrarToastNivan("¡Listo! En pocos minutos verificamos tu pago y activamos tu plan.", 5000);
+        } catch (e) {
+            mostrarToastNivan(typeof e === "string" ? e : "No se pudo enviar el comprobante.", 5000);
+        } finally {
+            if (document.body.contains(boton)) { boton.disabled = false; boton.textContent = texto; }
+        }
+    });
+    entrada.click();
+}
+
+// Mientras hay un pago en camino (o la pantalla está abierta) se le pregunta al servidor cómo va.
+setInterval(function() {
+    if (document.hidden || !usuarioActual) return;
+    const pantalla = document.getElementById("pantallaPremiumNivan");
+    if (pagoPendientePremiumNivan() || (pantalla && pantalla.classList.contains("abierta"))) sincronizarPremiumNivan();
+}, 8000);
+window.addEventListener("load", function() { setTimeout(sincronizarPremiumNivan, 1500); });
 
 function elegirPlanPremiumNivan(idPlan, periodo) {
     const plan = planPremiumNivan(idPlan);
@@ -769,31 +907,9 @@ function elegirPlanPremiumNivan(idPlan, periodo) {
     periodo = periodo === "anual" ? "anual" : "mensual";
     const meses = mesesPeriodoPremiumNivan(periodo);
     const precio = precioPeriodoPremiumNivan(plan, periodo);
-    const venceEn = sumarMesesNivan(Date.now(), meses);
 
-    confirmarPremiumNivan(`Vas a contratar ${plan.nombre} (plan ${periodo}) por ${textoPrecioPremiumNivan(precio)}. Vence el ${fechaHoraPremiumNivan(venceEn)}. ¿Confirmás?`, function() {
-        if (!cobrarPremiumNivan(precio)) {
-            alert("No se pudo procesar el pago. Probá de nuevo.");
-            return;
-        }
-
-        // Vence el mismo día y a la misma hora en que se contrata.
-        const ahora = Date.now();
-        const premium = leerPremiumNivan();
-        premium[usuarioActual.id] = {
-            plan: plan.id,
-            periodo: periodo,
-            inicio: ahora,
-            vence: sumarMesesNivan(ahora, meses),
-            pais: paisNivan() || "AR",
-            anuncios: {},
-            stats: {},
-            pagado: precio
-        };
-        guardarPremiumNivan(premium);
-        refrescarAnunciosPremiumNivan();
-        mostrarToastNivan("¡Plan activado!");
-        volverPremiumNivan();
+    confirmarPremiumNivan(`Vas a contratar ${plan.nombre} (plan ${periodo}) por ${textoPrecioPremiumNivan(precio)}. Después de pagar por transferencia, el plan se activa cuando confirmemos tu pago y dura ${periodo === "anual" ? "1 año" : "1 mes"} desde ese momento. ¿Confirmás?`, function() {
+        pedirPagoPremiumNivan("contratar", plan.id, periodo);
     }, "Confirmar", true);
 }
 
@@ -808,17 +924,7 @@ function renovarPlanPremiumNivan(periodo) {
     const nuevoVence = sumarMesesNivan(actual.vence, meses);
 
     confirmarPremiumNivan(`Vas a sumar ${periodo === "anual" ? "1 año" : "1 mes"} a tu plan ${plan.nombre} por ${textoPrecioPremiumNivan(precio)}. Conservás todo lo que ya tenés y pasa a vencer el ${fechaHoraPremiumNivan(nuevoVence)}. ¿Confirmás?`, function() {
-        if (!cobrarPremiumNivan(precio)) {
-            alert("No se pudo procesar el pago. Probá de nuevo.");
-            return;
-        }
-        actualizarSuscripcionPremiumNivan(function(s) {
-            s.vence = sumarMesesNivan(s.vence, meses);
-            s.pagado = pagadoPremiumNivan(s) + precio;
-            if (periodo === "anual") s.periodo = "anual";
-        });
-        mostrarToastNivan("Plan renovado.");
-        renderizarHerramientasPremiumNivan();
+        pedirPagoPremiumNivan("renovar", actual.plan, periodo);
     }, "Confirmar", true);
 }
 
@@ -839,11 +945,6 @@ function pagadoPremiumNivan(s) {
     return plan ? precioPeriodoPremiumNivan(plan, s.periodo === "anual" ? "anual" : "mensual") : 0;
 }
 
-// Único punto de reembolso: cuando exista la pasarela de pago real se conecta acá.
-function reembolsarPremiumNivan(monto) {
-    return true;
-}
-
 function cancelarPlanPremiumNivan() {
     const actual = suscripcionPremiumNivan(usuarioActual.id);
     if (!actual) return;
@@ -851,19 +952,22 @@ function cancelarPlanPremiumNivan() {
     const sinUso = !planUsadoPremiumNivan(actual);
     const monto = pagadoPremiumNivan(actual);
     const mensaje = sinUso
-        ? `¿Querés cancelar tu plan premium? Como todavía no lo usaste, te reembolsamos ${textoPrecioPremiumNivan(monto)}.`
+        ? `¿Querés cancelar tu plan premium? Como todavía no lo usaste, te reembolsamos ${textoPrecioPremiumNivan(monto)} (lo revisa una persona de NIVAN y te transferimos).`
         : "¿Querés cancelar tu plan premium? Ya usaste el servicio, así que no hay reembolso: perdés los días que te quedan y tus anuncios dejan de mostrarse.";
 
-    mostrarConfirmacionNivan(mensaje, function() {
-        if (sinUso && monto > 0 && !reembolsarPremiumNivan(monto)) {
-            alert("No se pudo procesar el reembolso. Probá de nuevo.");
+    mostrarConfirmacionNivan(mensaje, async function() {
+        // El plan lo cancela el servidor. El reembolso (si no lo usó) lo revisa y lo transfiere una persona de NIVAN.
+        const r = await apiNivan("/api/premium/cancelar-plan", { sinUso: sinUso });
+        if (!r.ok) {
+            alert(r.error || "No se pudo cancelar el plan. Probá de nuevo.");
             return;
         }
+        estadoPagoPremiumNivan = r;
         const premium = leerPremiumNivan();
         delete premium[usuarioActual.id];
         guardarPremiumNivan(premium);
         refrescarAnunciosPremiumNivan();
-        mostrarToastNivan(sinUso ? "Plan cancelado y reembolsado." : "Plan cancelado.");
+        mostrarToastNivan(sinUso && monto > 0 ? "Plan cancelado. Revisamos tu reembolso y te avisamos." : "Plan cancelado.", 5000);
         volverPremiumNivan();
     }, "Cancelar plan");
 }

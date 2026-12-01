@@ -13,6 +13,9 @@ const crypto = require('crypto');
 const db = require('./db');
 const seg = require('./seguridad');
 const pagosTemp = require('./pagos-temporal');   // PAGOS-TEMPORAL
+const premiumPagos = require('./premium-pagos');   // PAGOS-TEMPORAL: cobro de planes premium
+const envios = require('./envios');               // ENVÍOS: costo del envío (Argentina) y quién lo paga
+const stock = require('./stock');                 // STOCK: se descuenta al comprar y se devuelve si el pedido se cancela
 const push = require('./push');
 
 const PORT = +process.env.PORT || 3000;
@@ -587,10 +590,45 @@ RUTAS['POST /api/recuperar/restablecer'] = async function (req, res) {
 
 // ------------------------------
 // Verificación de identidad: la app no analiza nada, solo recibe las fotos y una persona las aprueba o rechaza.
-// Mientras está "pendiente" NO se puede vender: solo cuando un admin la aprueba. Las fotos se borran al resolver.
+// Mientras está "pendiente" NO se puede vender: solo cuando un admin la aprueba. Las fotos de un rechazo se borran al instante y las de una aprobación a los VERIF_FOTOS_DIAS días.
 // ------------------------------
 const REGEX_FOTO_VERIF = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/;
 const FOTOS_VERIF = ['dniFrente', 'dniDorso', 'rostro'];
+
+// Código de la selfie: la persona lo escribe en un papel y lo sostiene junto a su cara. Lo emite el servidor (firmado, vale 60 minutos y se usa una sola vez),
+// así una foto vieja o de otra persona no puede tener el código. Quien revisa lo ve en el panel y lo compara con la foto.
+const VIDA_CODIGO_VERIF = 60 * 60 * 1000;
+// Un código usado se recuerda en DOS lugares: acá en memoria (candado instantáneo: dos envíos a la vez no pueden usar el mismo)
+// y en la base (colección COLECCION_CODIGOS_USADOS: sobrevive a un reinicio del servidor, así un código no se puede reusar dentro de sus 60 minutos).
+const codigosUsados = new Map();   // firma → hasta cuándo recordarla
+const COLECCION_CODIGOS_USADOS = 'codigoVerifUsado';   // clave = firma del código, valor = cuándo vence (ms)
+function firmaCodigoVerif(codigo, vence) { return crypto.createHmac('sha256', (process.env.DNI_SECRETO || ADMIN_CLAVE || 'nivan') + ':codigo').update(codigo + '.' + vence).digest('hex'); }
+setInterval(function () { const t = Date.now(); codigosUsados.forEach(function (v, k) { if (v < t) codigosUsados.delete(k); }); }, 600 * 1000).unref();
+// Los códigos usados que ya vencieron se borran de la base: ya no hacen falta (un código vencido se rechaza igual).
+async function barridoCodigosUsados() {
+    try {
+        const ahora = Date.now();
+        const filas = (await db.conjuntoLeer(COLECCION_CODIGOS_USADOS)).filter(function (f) { return Number(f.valor) < ahora; });
+        for (const f of filas) await db.conjuntoQuitar(COLECCION_CODIGOS_USADOS, f.clave, f.valor);
+    } catch (e) { console.error('[identidad] no se pudieron limpiar los códigos usados:', e.message); }
+}
+setTimeout(barridoCodigosUsados, 20 * 1000).unref();
+setInterval(barridoCodigosUsados, 600 * 1000).unref();
+RUTAS['POST /api/verificacion/codigo'] = async function (req, res) {
+    const espera = seg.limitar('verifcod:' + seg.ipDe(req), 40, 3600 * 1000);
+    if (espera) return error(res, 429, 'Pediste muchos códigos. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
+    const codigo = String(crypto.randomInt(0, 10000)).padStart(4, '0');
+    const vence = Date.now() + VIDA_CODIGO_VERIF;
+    responder(res, 200, { ok: true, codigo: codigo, vence: vence, firma: firmaCodigoVerif(codigo, vence) });
+};
+function codigoVerifValido(c) {
+    if (!c || typeof c !== 'object' || typeof c.codigo !== 'string' || typeof c.firma !== 'string' || !/^\d{4}$/.test(c.codigo)) return false;
+    const vence = Number(c.vence);
+    if (!(vence > Date.now()) || vence > Date.now() + VIDA_CODIGO_VERIF + 60000) return false;
+    const esperada = firmaCodigoVerif(c.codigo, vence);
+    if (c.firma.length !== esperada.length || !crypto.timingSafeEqual(Buffer.from(c.firma), Buffer.from(esperada))) return false;
+    return !codigosUsados.has(esperada);
+}
 
 RUTAS['POST /api/verificacion'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
@@ -605,8 +643,16 @@ RUTAS['POST /api/verificacion'] = async function (req, res) {
         if (typeof v !== 'string' || v.length > 4500000 || !REGEX_FOTO_VERIF.test(v)) return error(res, 400, 'Falta una foto o el archivo no es una imagen válida.');
         fotos[k] = v;
     }
+    if (!codigoVerifValido(b.codigo)) return error(res, 400, 'El código de tu selfie venció o no es válido. Sacate la selfie de nuevo con el código que te muestra la app.');
+    const venceCodigo = Number(b.codigo.vence);
+    const firmaCodigo = firmaCodigoVerif(b.codigo.codigo, venceCodigo);
+    codigosUsados.set(firmaCodigo, venceCodigo);   // se reserva ya, antes de cualquier await
+    if (await db.conjuntoTiene(COLECCION_CODIGOS_USADOS, firmaCodigo, String(venceCodigo))) {
+        return error(res, 400, 'El código de tu selfie venció o no es válido. Sacate la selfie de nuevo con el código que te muestra la app.');
+    }
+    await db.conjuntoAgregar(COLECCION_CODIGOS_USADOS, firmaCodigo, String(venceCodigo));
     const previa = u.verificacion || {};
-    const nueva = { estado: 'pendiente', enviada: Date.now(), bloqueoReclamos: !!previa.bloqueoReclamos };
+    const nueva = { estado: 'pendiente', enviada: Date.now(), bloqueoReclamos: !!previa.bloqueoReclamos, codigo: b.codigo.codigo };
     await db.guardarVerificacion(u.id, nueva, fotos);
     responder(res, 200, { ok: true, verificacion: verificacionPublica({ verificacion: nueva }) });
 };
@@ -650,6 +696,32 @@ RUTAS['POST /api/admin/salir'] = async function (req, res) {
     if (sesion) desbloqueos.delete(sesion.h);
     responder(res, 200, { ok: true });
 };
+// ---- Documento repetido: una persona, una cuenta verificada ----
+// El número de documento que escribe quien revisa NO se guarda: solo una huella (HMAC con un secreto), asociada a la cuenta.
+// Si el mismo documento ya está verificado en otra cuenta, no se puede aprobar de nuevo. Se libera al cancelar la identidad o al eliminar la cuenta;
+// con un baneo permanente la huella se conserva (esa persona no puede volver a verificarse con el mismo documento).
+const DNI_COLECCION = 'dniVerificado';
+function huellaDocumento(texto) {
+    const n = String(texto == null ? '' : texto).replace(/\D/g, '');
+    if (n.length < 6 || n.length > 10) return '';
+    return crypto.createHmac('sha256', process.env.DNI_SECRETO || ADMIN_CLAVE || 'nivan').update(n).digest('hex');
+}
+async function liberarDocumentoDe(usuarioId) {
+    const filas = (await db.conjuntoLeer(DNI_COLECCION)).filter(function (f) { return f.valor === usuarioId; });
+    for (const f of filas) await db.conjuntoQuitar(DNI_COLECCION, f.clave, f.valor);
+}
+// Fotos de identidad ya revisadas: se borran solas a los VERIF_FOTOS_DIAS días (7 por defecto; 0 = no borrar solas). Las pendientes nunca.
+const VERIF_FOTOS_DIAS = process.env.VERIF_FOTOS_DIAS === undefined || process.env.VERIF_FOTOS_DIAS === '' ? 7 : Math.max(0, Number(process.env.VERIF_FOTOS_DIAS) || 0);
+async function barridoFotosIdentidad() {
+    if (!VERIF_FOTOS_DIAS) return;
+    try {
+        const n = await db.borrarFotosRevisadasAntesDe(Date.now() - VERIF_FOTOS_DIAS * 24 * 3600 * 1000);
+        if (n) console.log('[identidad] se borraron solas las fotos de ' + n + ' identidad(es) revisadas hace más de ' + VERIF_FOTOS_DIAS + ' días');
+    } catch (e) { console.error('[identidad] no se pudo borrar las fotos viejas:', e.message); }
+}
+setTimeout(barridoFotosIdentidad, 20 * 1000).unref();
+setInterval(barridoFotosIdentidad, 6 * 3600 * 1000).unref();
+
 RUTAS['POST /api/admin/verificaciones'] = async function (req, res) {
     if (!(await soloAdmin(req, res))) return;
     const usado = await tamanoAlmacen();
@@ -660,7 +732,8 @@ RUTAS['POST /api/admin/verificacion/ver'] = async function (req, res) {
     const b = await leerJSON(req);
     const fotos = await db.fotosVerificacion(String(b.usuarioId || ''));
     if (!fotos) return error(res, 404, 'Ya no hay fotos para esa persona.');
-    responder(res, 200, { ok: true, fotos: fotos });
+    const uVer = await db.usuarioPorId(String(b.usuarioId || ''));
+    responder(res, 200, { ok: true, fotos: fotos, codigo: (uVer && uVer.verificacion && uVer.verificacion.codigo) || '' });
 };
 // Gente ya aprobada (la más antigua primero), con la opción de ver/borrar sus fotos y de cancelar su identidad.
 RUTAS['POST /api/admin/aprobadas'] = async function (req, res) {
@@ -696,6 +769,7 @@ RUTAS['POST /api/admin/verificacion/cancelar'] = async function (req, res) {
     if (!u || !u.verificacion || u.verificacion.estado !== 'aprobada') return error(res, 404, 'Esa identidad ya no está aprobada.');
     if (esAdmin(u)) return error(res, 400, 'Una cuenta de administración no necesita verificación.');
     const motivo = limpiarTextoCorto(b.motivo, 200) || 'Tu identidad fue cancelada. Volvé a verificarla.';
+    await liberarDocumentoDe(id);   // el documento queda libre para poder verificarse de nuevo
     await db.resolverVerificacion(id, { estado: 'rechazada', enviada: u.verificacion.enviada, revisada: Date.now(), motivo: motivo, bloqueoReclamos: !!u.verificacion.bloqueoReclamos, cancelada: true }, false);
     console.log('[admin] ' + admin.email + ' canceló la identidad de ' + u.email + ' · ' + motivo);
     responder(res, 200, { ok: true });
@@ -708,11 +782,24 @@ RUTAS['POST /api/admin/verificacion/resolver'] = async function (req, res) {
     if (b.decision !== 'aprobada' && b.decision !== 'rechazada') return error(res, 400, 'Decisión inválida.');
     const u = await db.usuarioPorId(id);
     if (!u || !u.verificacion || u.verificacion.estado !== 'pendiente') return error(res, 404, 'Esa verificación ya no está pendiente.');
+    if (b.decision === 'aprobada') {
+        const huella = huellaDocumento(b.dni);
+        if (!huella) return error(res, 400, 'Escribí el número de documento que figura en la foto (solo números, entre 6 y 10).');
+        const repetido = (await db.conjuntoLeer(DNI_COLECCION)).find(function (f) { return f.clave === huella && f.valor !== id; });
+        if (repetido) {
+            const otra = await db.usuarioPorId(repetido.valor);
+            return error(res, 409, 'Ese documento ya está verificado en otra cuenta' + (otra ? ' (' + otra.nombre + ' · ' + otra.email + ')' : '') + '. No se puede aprobar dos veces.');
+        }
+        await liberarDocumentoDe(id);
+        await db.conjuntoAgregar(DNI_COLECCION, huella, id);
+    }
     const nueva = {
         estado: b.decision, enviada: u.verificacion.enviada, revisada: Date.now(),
         motivo: b.decision === 'rechazada' ? String(b.motivo || 'No pudimos validar tus fotos.').slice(0, 200) : '',
         bloqueoReclamos: !!u.verificacion.bloqueoReclamos
     };
+    // Al aprobar las fotos se guardan (hasta que se borren), así que se guarda también el código para poder volver a compararlas. Al rechazar las fotos se borran: el código ya no sirve.
+    if (b.decision === 'aprobada') nueva.codigo = u.verificacion.codigo || '';
     await db.resolverVerificacion(id, nueva, b.decision === 'aprobada');
     console.log('[admin] ' + admin.email + ' ' + b.decision + ' a ' + u.email);
     responder(res, 200, { ok: true });
@@ -764,6 +851,60 @@ RUTAS['POST /api/admin/cuenta/buscar'] = async function (req, res) {
     const u = await buscarCuenta(b.texto);
     if (!u) return error(res, 404, 'No encontramos esa cuenta. Probá con el email o con el ID (ej: maria12).');
     responder(res, 200, { ok: true, cuenta: resumenCuenta(u) });
+};
+// ---- HISTORIAL-DEVOLUCIONES: cada compra con reclamo (devolución o reembolso) queda en el pedido y de ahí se arma el historial de la persona ----
+// No se guarda nada aparte: los pedidos no se borran, así que el historial no se pierde. Solo lo ve el panel de administración.
+function resumenReclamoAdmin(f) {
+    const d = f.datos || {}, r = d.reclamo || {};
+    return {
+        pedidoId: f.id, numeroPedido: txt(d.numeroPedido, 40), pais: d.pais || f.pais || '', fechaPedido: f.creado || d.fecha || 0, total: Number(d.total) || 0,
+        vendedorNombre: txt(d.vendedorNombre, 80), estadoPedido: txt(d.estado, 20),
+        productos: (Array.isArray(d.items) ? d.items : []).slice(0, 10).map(function (it) { return (Number(it && it.cantidad) > 1 ? it.cantidad + ' × ' : '') + txt(it && it.nombre, 80); }),
+        tipo: r.tipo === 'reembolso' ? 'reembolso' : 'devolucion', estado: txt(r.estado, 20), motivo: txt(r.motivo, 100),
+        comentario: txt(r.comentario, 400), fechaReclamo: Number(r.fecha) || 0, respuestaVendedor: txt(r.respuesta, 200),
+        movimientos: (Array.isArray(r.historial) ? r.historial : []).slice(-10).map(function (h) { return { estado: txt(h && h.estado, 20), fecha: Number(h && h.fecha) || 0 }; })
+    };
+}
+async function historialDevolucionesDe(u) {
+    const filas = (await db.pedidosDeUsuario(u.id, 1000)).filter(function (f) { return f.compradorId === u.id; });
+    const conReclamo = filas.filter(function (f) { return f.datos && f.datos.reclamo && typeof f.datos.reclamo === 'object'; });
+    const reclamos = conReclamo.map(resumenReclamoAdmin).sort(function (a, b) { return (b.fechaReclamo || b.fechaPedido) - (a.fechaReclamo || a.fechaPedido); });
+    const cuenta = function (estados) { return reclamos.filter(function (x) { return estados.indexOf(x.estado) >= 0; }).length; };
+    const hace90 = Date.now() - 90 * 86400000;
+    const resumen = {
+        compras: filas.length, reclamos: reclamos.length,
+        aprobados: cuenta(['aprobado', 'completado']), rechazados: cuenta(['rechazado']), pendientes: cuenta(['solicitado']),
+        ultimos90dias: reclamos.filter(function (x) { return (x.fechaReclamo || x.fechaPedido) >= hace90; }).length,
+        porcentaje: filas.length ? Math.round(reclamos.length * 100 / filas.length) : 0
+    };
+    // Señal para mirar con más atención (no es una acusación): muchos reclamos o una proporción alta sobre sus compras.
+    resumen.alerta = resumen.reclamos >= 3 || (resumen.compras >= 2 && resumen.reclamos * 2 >= resumen.compras);
+    return { cuenta: resumenCuenta(u), resumen: resumen, reclamos: reclamos.slice(0, 100) };
+}
+// Busca por nombre, apodo, ID, email o número de pedido. Si hay una sola coincidencia devuelve el historial; si hay varias, la lista para elegir.
+RUTAS['POST /api/admin/historial-devoluciones'] = async function (req, res) {
+    if (!(await soloAdmin(req, res))) return;
+    const espera = seg.limitar('histdev:' + seg.ipDe(req), 120, 3600 * 1000);
+    if (espera) return error(res, 429, 'Demasiadas búsquedas seguidas. Probá de nuevo en unos minutos.');
+    const b = await leerJSON(req, 4 * 1024);
+    let u = null;
+    if (b.usuarioId) {
+        u = await db.usuarioPorId(String(b.usuarioId).slice(0, 80));
+        if (!u) return error(res, 404, 'No encontramos esa cuenta.');
+    } else {
+        const texto = String(b.texto || '').trim().slice(0, 80);
+        if (texto.length < 2) return error(res, 400, 'Escribí al menos 2 letras: nombre, ID, email o número de pedido.');
+        const ped = await db.pedidoPorId(texto);
+        if (ped && ped.compradorId) u = await db.usuarioPorId(ped.compradorId);
+        if (!u) {
+            const exacta = await buscarCuenta(texto);
+            const lista = exacta ? [exacta] : await db.usuariosBuscar(texto, 10);
+            if (!lista.length) return error(res, 404, 'No encontramos a nadie con ese dato.');
+            if (lista.length > 1) return responder(res, 200, { ok: true, coincidencias: lista.map(function (x) { return { id: x.id, nombre: x.nombre, email: x.email, idPublico: x.idPublico }; }) });
+            u = lista[0];
+        }
+    }
+    responder(res, 200, Object.assign({ ok: true }, await historialDevolucionesDe(u)));
 };
 RUTAS['POST /api/admin/cuenta/banear'] = async function (req, res) {
     const admin = await soloAdmin(req, res);
@@ -940,6 +1081,7 @@ RUTAS['POST /api/eliminar-cuenta'] = async function (req, res) {
     // Si pudiera borrarse estando baneada, se iría el baneo y podría volver a registrarse.
     if (baneoActivo(usuario)) return error(res, 403, 'Tu cuenta está suspendida y no se puede eliminar mientras dure la suspensión. Escribinos por el contacto que figura en la app.');
     borrarQuitadosDeNube(await db.borrarMediosSobrantes(usuario.id, []));   // sus fotos/videos en Cloudinary también se borran
+    await liberarDocumentoDe(usuario.id);
     await db.eliminarUsuario(usuario.id);
     seg.olvidar(claveEmail);
     responder(res, 200, { ok: true }, { 'Set-Cookie': seg.cookieBorrar(HTTPS) });
@@ -1187,6 +1329,7 @@ async function limpiarMedios(usuarioId) {
     const dueno = await db.usuarioPorId(usuarioId);
     if (dueno && dueno.perfil) idsDeMediosEn(dueno.perfil, usados, 0);     // las fotos del perfil y de sus posts no se borran
     (await db.pedidosDeUsuario(usuarioId, 500)).forEach(function (f) { idsDeMediosEn(f.datos && f.datos[pagosTemp.CAMPO], usados, 0); });   // PAGOS-TEMPORAL: los comprobantes de pago no se borran
+    (await premiumPagos.mediosDe(usuarioId)).forEach(function (i) { usados.push(i); });   // PAGOS-TEMPORAL: comprobantes de planes premium
     borrarQuitadosDeNube(await db.borrarMediosSobrantes(usuarioId, usados));
 }
 
@@ -1205,6 +1348,35 @@ RUTAS['GET /api/publicaciones'] = async function (req, res) {
         return Object.assign({}, f.datos, { id: f.datos.id, vendedorId: f.vendedorId, pais: f.pais, activo: f.activo });
     });
     responder(res, 200, { ok: true, publicaciones: lista });
+};
+
+// ------------------------------
+// ENVÍO GRATIS A CARGO DEL VENDEDOR (Argentina y Uruguay): el vendedor tiene que aceptar la cláusula antes de crear su tienda o publicar.
+// Se guarda quién la aceptó, cuándo y qué versión (colección "clausulaEnvio", clave = id del usuario). Si cambia el texto, se sube la versión.
+// ------------------------------
+const VERSION_CLAUSULA_ENVIO = 1;
+function gratisDesdeDe(u) { const c = envios.configuracion(); return u && u.pais === 'UY' ? c.UY.gratisDesde : c.AR.gratisDesde; }   // monto de envío gratis según el país de la cuenta
+async function clausulaEnvioAceptada(usuarioId) {
+    const f = (await db.conjuntoLeer('clausulaEnvio')).find(function (x) { return x.clave === usuarioId; });
+    let o = null;
+    try { o = f ? JSON.parse(f.valor) : null; } catch (e) { o = null; }
+    return !!(o && Number(o.v) >= VERSION_CLAUSULA_ENVIO);
+}
+RUTAS['GET /api/vendedor/clausula-envio'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    responder(res, 200, { ok: true, aceptada: await clausulaEnvioAceptada(u.id), version: VERSION_CLAUSULA_ENVIO, gratisDesde: gratisDesdeDe(u) });
+};
+RUTAS['POST /api/vendedor/clausula-envio'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    const b = await leerJSON(req, 2 * 1024);
+    if (b.acepto !== true) return error(res, 400, 'Tenés que aceptar la condición para continuar.');
+    const f = (await db.conjuntoLeer('clausulaEnvio')).find(function (x) { return x.clave === u.id; });
+    if (f) await db.conjuntoQuitar('clausulaEnvio', u.id, f.valor);
+    await db.conjuntoAgregar('clausulaEnvio', u.id, JSON.stringify({ v: VERSION_CLAUSULA_ENVIO, en: Date.now(), gratisDesde: gratisDesdeDe(u), pais: u.pais === 'UY' ? 'UY' : 'AR' }));
+    console.log('[envios] ' + u.email + ' aceptó la cláusula de envío gratis a cargo del vendedor (v' + VERSION_CLAUSULA_ENVIO + ')');
+    responder(res, 200, { ok: true, aceptada: true, version: VERSION_CLAUSULA_ENVIO });
 };
 
 RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
@@ -1230,6 +1402,11 @@ RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
         return error(res, 400, 'Llegaste al máximo de publicaciones.');
     }
 
+    // ENVÍOS: el vendedor (Argentina y Uruguay) tiene que haber aceptado que el envío gratis (AR desde $100.000, UY desde $U 1.500) lo cubre él.
+    if (!(await clausulaEnvioAceptada(u.id))) {
+        return responder(res, 403, { ok: false, clausulaEnvio: true, error: 'Antes de publicar tenés que aceptar la condición de envío gratis a cargo del vendedor.' });
+    }
+
     const datos = JSON.parse(JSON.stringify(entrada));          // copia limpia
     const cuenta = { n: 0 };
     datos.imagen = await guardarMedioDesde(datos.imagen, u.id, cuenta);
@@ -1241,6 +1418,11 @@ RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
     }
     datos.vendedorId = u.id;
     datos.pais = entrada.pais === 'UY' ? 'UY' : 'AR';
+    // STOCK: siempre un entero entre 0 y 10000 (el servidor lo descuenta al comprar). Si no es un número, queda sin controlar.
+    if (datos.stock !== undefined && datos.stock !== null && datos.stock !== '') {
+        const n = Math.floor(Number(datos.stock));
+        if (isFinite(n)) datos.stock = Math.min(10000, Math.max(0, n)); else delete datos.stock;
+    } else delete datos.stock;
     if (JSON.stringify(datos).length > 200 * 1024) return error(res, 413, 'La publicación es demasiado grande.');
 
     const ahora = Date.now();
@@ -1270,8 +1452,10 @@ RUTAS['POST /api/publicaciones/eliminar'] = async function (req, res) {
 // suspensión para comprar y toma nombre y precio de cada publicación (lo que manda el celular no se cree).
 // Después solo deja cambiar lo que le corresponde a cada parte (comprador o vendedor).
 const CAMPOS_EDITABLES_PEDIDO = ['estado', 'historial', 'aceptado', 'seguimiento', 'cancelacion', 'reclamo', 'calificacionVendedor'];
-const DIAS_RECLAMO = 10;
+const DIAS_RECLAMO = 30;   // plazo para devoluciones/reembolsos = el mes en que NIVAN retiene el dinero (hasta pagoTemporal.liberarEl)
 const MAX_ITEMS_PEDIDO = 50;
+// Compra protegida: solo se reclama lo que no llegó como se esperaba (no hay motivos de arrepentimiento).
+const MOTIVOS_RECLAMO = ['No es lo que pedí', 'Llegó dañada o con fallas', 'Me llegó otro talle del que pedí'];
 
 function estable(v) {   // JSON con las claves ordenadas (PostgreSQL no conserva el orden de las claves)
     if (Array.isArray(v)) return '[' + v.map(estable).join(',') + ']';
@@ -1312,6 +1496,8 @@ RUTAS['POST /api/pedidos/crear'] = async function (req, res) {
     if (Object.keys(comp).some(function (k) { return !comp[k]; })) return error(res, 400, 'Completá todos los datos de la compra.');
     if (!emailValido(comp.email)) return error(res, 400, 'Ingresá un email válido.');
     const pais = b.pais === 'UY' ? 'UY' : 'AR';
+    const pruebaEnvio = envios.calcular(pais, comp.envio, 0, true);   // ENVÍOS: en Argentina hay que elegir sucursal o domicilio; en Uruguay es siempre Correo Uruguayo
+    if (pruebaEnvio && !pruebaEnvio.ok) return error(res, 400, pruebaEnvio.error);
 
     const entrada = Array.isArray(b.items) ? b.items : [];
     if (!entrada.length || entrada.length > MAX_ITEMS_PEDIDO) return error(res, 400, 'El carrito está vacío o tiene demasiados productos.');
@@ -1372,18 +1558,38 @@ RUTAS['POST /api/pedidos/crear'] = async function (req, res) {
         const aplica = !!(cuponAplicado && cuponAplicado.vendedorId === g.vendedorId);
         const descuento = aplica ? Math.min(cuponAplicado.descuento, subtotal) : 0;
         const id = grupos.length > 1 ? numero + '-' + (i + 1) : numero;
+        const productos = Math.max(0, subtotal - descuento);
+        const env = envios.calcular(pais, comp.envio, productos, !!g.vendedorId);   // ENVÍOS: Argentina (sucursal/domicilio) o Uruguay (Correo Uruguayo)
         const pedido = {
             id: id, numeroPedido: numero, compradorId: u.id, compradorNombre: comp.nombre, compradorEmail: comp.email, compradorTelefono: comp.telefono,
-            vendedorId: g.vendedorId || null, vendedorNombre: g.vendedorNombre, envio: comp.envio, pago: comp.pago,
+            vendedorId: g.vendedorId || null, vendedorNombre: g.vendedorNombre, envio: env ? env.envio : comp.envio, pago: comp.pago,
             direccion: comp.direccion, ciudad: comp.ciudad, codigoPostal: comp.codigoPostal, items: g.items, subtotal: subtotal,
-            cupon: aplica ? { codigo: cuponAplicado.codigo, descuento: descuento } : null, total: Math.max(0, subtotal - descuento),
+            cupon: aplica ? { codigo: cuponAplicado.codigo, descuento: descuento } : null, total: productos + (env ? env.comprador : 0),
             pais: pais, fecha: ahora, estado: 'pendiente', historial: [{ estado: 'pendiente', fecha: ahora }]
         };
+        // ENVÍOS: "total" es lo que paga el comprador (productos + el envío si no era gratis). envioCosto es lo que NIVAN le devuelve al vendedor (0 si fue gratis: lo cubre él). envioAprox es lo que cuesta el envío elegido.
+        if (env) Object.assign(pedido, { envioTipo: env.tipo, envioCosto: env.costo, envioAprox: env.aprox, envioComprador: env.comprador, envioGratis: env.gratis, productosTotal: productos });
         return { id: id, compradorId: u.id, vendedorId: g.vendedorId || null, pais: pais, datos: pedido, creado: ahora, actualizado: ahora };
     });
+    // STOCK: se descuentan las unidades de cada prenda (atómico: si dos personas piden la última, solo una se la lleva).
+    // Si no alcanza, no se crea nada y se devuelve lo que ya se había descontado.
+    const itemsConPublicacion = [];
+    grupos.forEach(function (g) { if (g.vendedorId) g.items.forEach(function (it) { itemsConPublicacion.push(it); }); });
+    const reserva = await stock.reservar(db, itemsConPublicacion);
+    if (!reserva.ok) {
+        const pubFalta = await db.publicacionPorId(reserva.id);
+        const quedan = pubFalta && pubFalta.datos ? Math.max(0, Math.floor(Number(pubFalta.datos.stock)) || 0) : 0;
+        const nombreFalta = pubFalta && pubFalta.datos ? txt(pubFalta.datos.nombre, 80) : 'una de las prendas';
+        return error(res, 409, quedan > 0
+            ? 'No hay stock suficiente de "' + nombreFalta + '": quedan ' + quedan + ' unidad(es). Bajá la cantidad en el carrito y volvé a intentar.'
+            : 'Se agotó "' + nombreFalta + '". Sacala del carrito y volvé a intentar.');
+    }
     // Se gasta un uso del cupón justo antes de crear el pedido (si dos personas lo piden a la vez, solo una se lleva el último uso).
     if (cuponAplicado) {
-        if (!(await db.cuponUsar(cuponAplicado.id))) return error(res, 409, 'Ese cupón se agotó recién. Quitalo del carrito y volvé a intentar.');
+        if (!(await db.cuponUsar(cuponAplicado.id))) {
+            await stock.devolverReservadas(db, reserva.hechas);
+            return error(res, 409, 'Ese cupón se agotó recién. Quitalo del carrito y volvé a intentar.');
+        }
         cuponGastado = cuponAplicado.id;
     }
     pagosTemp.preparar(filas);   // PAGOS-TEMPORAL: el pedido nace "esperando pago"
@@ -1391,9 +1597,15 @@ RUTAS['POST /api/pedidos/crear'] = async function (req, res) {
         await db.crearPedidos(filas);
     } catch (e) {
         if (cuponGastado) await db.cuponDevolverUso(cuponGastado);
+        await stock.devolverReservadas(db, reserva.hechas);
         throw e;
     }
     responder(res, 200, { ok: true, numeroPedido: numero, pedidos: filas.map(function (f) { return f.datos; }) });
+};
+
+// ENVÍOS: montos vigentes (la app los muestra al elegir el envío; el que manda es siempre el servidor).
+RUTAS['GET /api/envios'] = async function (req, res) {
+    responder(res, 200, Object.assign({ ok: true }, envios.configuracion()));
 };
 
 RUTAS['GET /api/pedidos'] = async function (req, res) {
@@ -1453,9 +1665,14 @@ function validarCambioPedido(prev, nuevo, u) {
             if (!soyComprador || !puedeReclamar(u)) return 'Para hacer un reclamo tu identidad tiene que estar aprobada.';
             if (!r1 || typeof r1 !== 'object' || r1.estado !== 'solicitado' || (r1.tipo !== 'devolucion' && r1.tipo !== 'reembolso')) return 'Reclamo inválido.';
             if (prev.estado !== 'entregado' || !prev.vendedorId) return 'Solo se puede reclamar un pedido entregado.';
+            const itemsPed = Array.isArray(prev.items) ? prev.items : [];
+            if (itemsPed.length && itemsPed.every(function (it) { return String(it && it.talle).trim().toLowerCase() === 'a medida'; })) return 'Las prendas a medida no tienen devolución ni reembolso.';
+            if (MOTIVOS_RECLAMO.indexOf(String(r1.motivo)) < 0) return 'Elegí un motivo válido para el reclamo.';
             const entregado = h0.filter(function (x) { return x.estado === 'entregado'; });
             const desde = entregado.length ? entregado[entregado.length - 1].fecha : prev.fecha;
-            if (Date.now() - desde > DIAS_RECLAMO * 86400000) return 'Pasó el plazo para reclamar.';
+            // El comprador puede reclamar mientras NIVAN retiene el dinero (hasta la fecha de liberación). Sin pago retenido: 30 días desde la entrega.
+            const finReclamo = prev.pagoTemporal && Number(prev.pagoTemporal.liberarEl) > 0 ? Number(prev.pagoTemporal.liberarEl) : desde + DIAS_RECLAMO * 86400000;
+            if (Date.now() > finReclamo) return 'Pasó el mes en que se puede reclamar: ya no se puede pedir una devolución ni un reembolso.';
             if (txt(r1.comentario, 400).length !== String(r1.comentario || '').length) return 'El comentario es demasiado largo.';
         } else {     // el vendedor responde
             const SIG = { solicitado: ['aprobado', 'rechazado'], aprobado: ['completado'] };
@@ -1487,9 +1704,11 @@ RUTAS['POST /api/pedidos/actualizar'] = async function (req, res) {
     if (!previa) return error(res, 404, 'Ese pedido no existe. Los pedidos solo se crean al comprar.');
     const motivo = validarCambioPedido(previa.datos, nuevo, u);
     if (motivo) return error(res, 403, motivo);
+    const estadoAntes = previa.datos.estado;
     previa.datos = pagosTemp.conservar(previa.datos, JSON.parse(JSON.stringify(nuevo)));   // PAGOS-TEMPORAL
     previa.actualizado = Date.now();
     await db.guardarPedido(previa);
+    if (estadoAntes !== 'cancelado' && previa.datos.estado === 'cancelado') await stock.devolverDePedido(db, previa.datos);   // STOCK: el pedido se canceló, las unidades vuelven
     responder(res, 200, { ok: true, pedido: pagosTemp.vista(previa, u.id) });   // PAGOS-TEMPORAL
 };
 
@@ -2518,7 +2737,8 @@ servidor.headersTimeout = 15000;
 servidor.requestTimeout = 30000;
 
 // PAGOS-TEMPORAL
-pagosTemp.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno, cabeceras: CABECERAS_SEGURIDAD });
+pagosTemp.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno, cabeceras: CABECERAS_SEGURIDAD, adminEmails: ADMINS });
+premiumPagos.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno, cabeceras: CABECERAS_SEGURIDAD, adminEmails: ADMINS }, pagosTemp);   // PAGOS-TEMPORAL: cobro de planes premium
 
 // Se espera a que la base esté lista (en Postgres crea las tablas la primera vez) antes de abrir el puerto.
 db.listo.then(function () {

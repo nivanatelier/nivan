@@ -339,7 +339,7 @@ async function guardarVerificacion(id, estado, fotos) {
 }
 async function verificacionesPendientes() {
     const r = await pool.query("SELECT id, nombre, email, id_publico, verificacion FROM usuarios WHERE verificacion->>'estado' = 'pendiente' ORDER BY (verificacion->>'enviada')::bigint ASC LIMIT 200");
-    return r.rows.map(function (f) { return { id: f.id, nombre: f.nombre, email: f.email, idPublico: f.id_publico, enviada: f.verificacion.enviada }; });
+    return r.rows.map(function (f) { return { id: f.id, nombre: f.nombre, email: f.email, idPublico: f.id_publico, enviada: f.verificacion.enviada, codigo: f.verificacion.codigo || '' }; });
 }
 async function fotosVerificacion(id) {
     const r = await pool.query('SELECT fotos FROM verificaciones_fotos WHERE usuario_id = $1', [id]);
@@ -354,6 +354,11 @@ async function borrarFotosVerificacion(id) { await pool.query('DELETE FROM verif
 // Borra las fotos guardadas de todas las identidades que NO están pendientes (las pendientes hay que revisarlas). Devuelve cuántas.
 async function borrarTodasLasFotosRevisadas() {
     const r = await pool.query("DELETE FROM verificaciones_fotos WHERE usuario_id NOT IN (SELECT id FROM usuarios WHERE verificacion->>'estado' = 'pendiente')");
+    return r.rowCount || 0;
+}
+// Borra las fotos de identidad ya revisadas (no pendientes) cuya revisión es anterior a "limite" (milisegundos). Devuelve cuántas.
+async function borrarFotosRevisadasAntesDe(limite) {
+    const r = await pool.query("DELETE FROM verificaciones_fotos WHERE usuario_id IN (SELECT id FROM usuarios WHERE verificacion->>'estado' <> 'pendiente' AND COALESCE((verificacion->>'revisada')::bigint, 0) < $1)", [limite]);
     return r.rowCount || 0;
 }
 async function verificacionesAprobadas() {
@@ -422,6 +427,15 @@ async function publicacionesPorPais(pais, usuarioId, limite) {
     return r.rows.map(aPublicacion);
 }
 async function guardarPerfil(id, perfil) { await pool.query('UPDATE usuarios SET perfil = $2 WHERE id = $1', [id, JSON.stringify(perfil)]); }
+// HISTORIAL-DEVOLUCIONES: busca cuentas por parte del nombre, apodo, ID público o email (para el panel de administración).
+async function usuariosBuscar(texto, limite) {
+    const t = String(texto || '').trim().toLowerCase().replace(/[\\%_]/g, function (c) { return '\\' + c; });
+    if (!t) return [];
+    const r = await pool.query(
+        "SELECT * FROM usuarios WHERE lower(nombre) LIKE $1 OR lower(apodo) LIKE $1 OR lower(id_publico) LIKE $1 OR lower(email) LIKE $1 ORDER BY creado DESC LIMIT $2",
+        ['%' + t + '%', limite || 10]);
+    return r.rows.map(aUsuario);
+}
 async function usuariosPublicos(limite) {
     const r = await pool.query('SELECT * FROM usuarios ORDER BY creado DESC LIMIT $1', [limite]);
     return r.rows.map(aUsuario);
@@ -431,6 +445,23 @@ async function guardarPublicacion(p) {
         `INSERT INTO publicaciones (id, vendedor_id, pais, activo, datos, creada, actualizada) VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (id) DO UPDATE SET pais = $3, activo = $4, datos = $5, actualizada = $7`,
         [p.id, p.vendedorId, p.pais, p.activo, JSON.stringify(p.datos), p.creada, p.actualizada]);
+}
+// STOCK: descuenta unidades en una sola sentencia (atómico aunque compren dos personas a la vez).
+// true = descontó, false = no alcanza, null = la publicación no tiene stock numérico (no se controla).
+async function publicacionDescontarStock(id, cantidad) {
+    const r = await pool.query(
+        `UPDATE publicaciones SET datos = jsonb_set(datos, '{stock}', to_jsonb((datos->>'stock')::int - $2::int)), actualizada = $3
+         WHERE id = $1 AND CASE WHEN datos->>'stock' ~ '^[0-9]+$' THEN (datos->>'stock')::int >= $2::int ELSE false END`,
+        [id, cantidad, Date.now()]);
+    if (r.rowCount > 0) return true;
+    const c = await pool.query("SELECT (datos->>'stock') ~ '^[0-9]+$' AS control FROM publicaciones WHERE id = $1", [id]);
+    return c.rows[0] && c.rows[0].control ? false : null;
+}
+async function publicacionDevolverStock(id, cantidad) {
+    await pool.query(
+        `UPDATE publicaciones SET datos = jsonb_set(datos, '{stock}', to_jsonb((datos->>'stock')::int + $2::int)), actualizada = $3
+         WHERE id = $1 AND datos->>'stock' ~ '^[0-9]+$'`,
+        [id, cantidad, Date.now()]);
 }
 async function eliminarPublicacion(id) { await pool.query('DELETE FROM publicaciones WHERE id = $1', [id]); }
 async function guardarMedio(m) {
@@ -758,13 +789,14 @@ module.exports = {
     chatsDeUsuarioDesde: chatsDeUsuarioDesde, mensajesDeUsuarioDesde: mensajesDeUsuarioDesde,
     reseniasPublicas: reseniasPublicas, reseniasDeUsuarioEn: reseniasDeUsuarioEn, reseniaPorId: reseniaPorId, crearResenia: crearResenia, borrarResenia: borrarResenia,
     pedidoPorId: pedidoPorId, pedidosDeUsuario: pedidosDeUsuario, pedidosPorEstadoPago: pedidosPorEstadoPago, crearPedidos: crearPedidos, guardarPedido: guardarPedido,
-    usuarioPorIdPublico: usuarioPorIdPublico, fijarBaneo: fijarBaneo, fijarDesactivada: fijarDesactivada, idsBaneados: idsBaneados,
+    usuarioPorIdPublico: usuarioPorIdPublico, usuariosBuscar: usuariosBuscar, fijarBaneo: fijarBaneo, fijarDesactivada: fijarDesactivada, idsBaneados: idsBaneados,
     crearReporte: crearReporte, reportesDeObjetivo: reportesDeObjetivo, contarReportesDeCuenta: contarReportesDeCuenta, cerrarReportes: cerrarReportes,
     publicacionPorId: publicacionPorId, publicacionesDeUsuario: publicacionesDeUsuario, publicacionesPorPais: publicacionesPorPais,
     guardarPublicacion: guardarPublicacion, eliminarPublicacion: eliminarPublicacion,
+    publicacionDescontarStock: publicacionDescontarStock, publicacionDevolverStock: publicacionDevolverStock,
     guardarMedio: guardarMedio, medioPorId: medioPorId, borrarMediosSobrantes: borrarMediosSobrantes,
     eliminarUsuario: eliminarUsuario, guardarPerfil: guardarPerfil, usuariosPublicos: usuariosPublicos,
-    guardarVerificacion: guardarVerificacion, borrarFotosVerificacion: borrarFotosVerificacion, borrarTodasLasFotosRevisadas: borrarTodasLasFotosRevisadas, verificacionesAprobadas: verificacionesAprobadas, cuentasConBaneo: cuentasConBaneo, verificacionesPendientes: verificacionesPendientes,
+    guardarVerificacion: guardarVerificacion, borrarFotosVerificacion: borrarFotosVerificacion, borrarTodasLasFotosRevisadas: borrarTodasLasFotosRevisadas, borrarFotosRevisadasAntesDe: borrarFotosRevisadasAntesDe, verificacionesAprobadas: verificacionesAprobadas, cuentasConBaneo: cuentasConBaneo, verificacionesPendientes: verificacionesPendientes,
     fotosVerificacion: fotosVerificacion, resolverVerificacion: resolverVerificacion,
     dispositivoConocido: dispositivoConocido, registrarDispositivo: registrarDispositivo, borrarDispositivos: borrarDispositivos,
     cambiarPassword: cambiarPassword, borrarSesionesDeUsuario: borrarSesionesDeUsuario,

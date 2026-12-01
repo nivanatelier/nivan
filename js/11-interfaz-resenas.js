@@ -1372,6 +1372,12 @@ function abrirProducto(id) {
                 </p>
                 <p class="precioSinImpuestosNivan">${textoSinImpuestosNivan(producto.precio, producto.pais || "AR")}</p>
 
+                <div class="compraProtegidaNivan">
+                    <strong>🛡️ Compra protegida</strong>
+                    <p>Si no llega como esperabas podés solicitar una devolución o reembolso.</p>
+                    <small>Cubre prendas con fallas o distintas de lo publicado. No cubre arrepentimiento ni prendas a medida.</small>
+                </div>
+
                 <div class="avisoTipoVentaDetalle">${obtenerTextoTipoVentaPublicacion(producto)}</div>
 
                 ${Array.isArray(producto.tramosPrecioMayor) && producto.tramosPrecioMayor.length ? `
@@ -1442,6 +1448,8 @@ function abrirProducto(id) {
                             `;
                         }).join("")}
                     </div>
+                    ${talles.some(function(t) { return String(t).trim().toLowerCase() === "a medida"; })
+                        ? `<p class="avisoAMedidaNoDevolucionNivan">✂️ Las prendas <b>a medida</b> se confeccionan especialmente para vos y <b>no tienen devolución</b>. Revisá bien tus medidas antes de comprar.</p>` : ""}
                 </div>
 
                 <button type="button"
