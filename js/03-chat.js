@@ -1870,7 +1870,16 @@ function abrirPerfilVendedor(identificadorVendedor) {
             `
             : "";
 
+        // Foto de la prenda (si el ítem es viejo y no la guardó, se busca en la publicación).
+        const publicacionItem = typeof productos !== "undefined" ? productos.find(function(p) { return p.id === producto.id; }) : null;
+        const fotoItem = producto.imagen || (publicacionItem && publicacionItem.imagen) || "";
+        const fotoItemHTML = fotoItem
+            ? `<img class="fotoItemCarrito" src="${escaparHTMLNivan(urlImagenNivan(fotoItem))}"${atributosImagenNivan()} alt="${escaparHTMLNivan(producto.nombre)}">`
+            : `<div class="fotoItemCarrito fotoItemCarritoVacia">👗</div>`;
+
         item.innerHTML = `
+            ${fotoItemHTML}
+            <div class="infoItemCarrito">
 
             <strong>
                 ${escaparHTMLNivan(producto.nombre)}
@@ -1898,6 +1907,7 @@ function abrirPerfilVendedor(identificadorVendedor) {
 
             </button>
 
+            </div>
         `;
 
 

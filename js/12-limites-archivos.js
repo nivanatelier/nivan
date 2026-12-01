@@ -460,7 +460,7 @@ function actualizarEstadoAMedidaDetalleNivan(idProducto) {
     const activo = contenido.querySelector(".talleBtn.activo");
     const necesitaMedidas = !!(activo && esTalleAMedidaNivan(activo.textContent) && !tieneMedidasCargadasNivan());
 
-    let aviso = contenido.querySelector(".avisoMedidasTalle");
+    let aviso = contenido.querySelector(".avisoMedidasTalle:not(.avisoAyudaTalleNivan)");
 
     if (necesitaMedidas && seccion) {
         if (!aviso) {
@@ -480,6 +480,76 @@ function actualizarEstadoAMedidaDetalleNivan(idProducto) {
         btn.disabled = necesitaMedidas;
         btn.classList.toggle("bloqueadoPorMedidasNivan", necesitaMedidas);
     });
+}
+
+// ==============================
+// "¿QUÉ TALLE ME QUEDA?"
+// ==============================
+// Sin medidas cargadas: avisa un momento y lleva a Medidas (modelo 3D) con el panel abierto.
+// Con medidas: compara con la tabla de la publicación y muestra un cartelito con el talle que te queda,
+// o avisa que ninguno es compatible. Un talle sirve si cada medida suya (busto, cintura, cadera) es igual
+// o mayor que la tuya; de los que sirven se elige el más ajustado.
+function ayudaTalleNivan(idProducto) {
+    if (!tieneMedidasCargadasNivan()) {
+        if (typeof mostrarToastNivan === "function") mostrarToastNivan("Cargá tus medidas para saber qué talle te queda.", 3500);
+        irAAyudaTalle();
+        return;
+    }
+
+    const producto = productos.find(function(p) { return p.id === idProducto; });
+    const contenido = document.getElementById("contenidoProducto");
+    if (!producto || !contenido) return;
+
+    let perfil = {};
+    try { perfil = JSON.parse(localStorage.getItem("nivanPerfilCorporal") || "{}") || {}; } catch (e) { perfil = {}; }
+    const mias = { busto: Number(perfil.busto), cintura: Number(perfil.cintura), cadera: Number(perfil.cadera) };
+
+    const tabla = producto.tablaMedidas || {};
+    const claves = ["busto", "cintura", "cadera"];
+    let hayTabla = false;
+    let mejor = null;
+
+    Object.keys(tabla).forEach(function(talle) {
+        const fila = tabla[talle] || {};
+        let comparadas = 0;
+        let sobra = 0;
+        let sirve = true;
+        claves.forEach(function(k) {
+            const valor = Number(fila[k]);
+            if (!(valor > 0)) return;
+            comparadas++;
+            if (valor < mias[k]) sirve = false;
+            else sobra += valor - mias[k];
+        });
+        if (!comparadas) return;
+        hayTabla = true;
+        if (sirve && (!mejor || sobra < mejor.sobra)) mejor = { talle: talle, sobra: sobra };
+    });
+
+    const tallesPubl = Array.isArray(producto.talles) ? producto.talles : [];
+    const ofreceAMedida = tallesPubl.some(esTalleAMedidaNivan) && !(typeof actuaComoRevendedorEnPublicacion === "function" && actuaComoRevendedorEnPublicacion(producto));
+
+    let clase, cuerpo;
+    if (!hayTabla) {
+        clase = "alerta";
+        cuerpo = "<p>El vendedor no cargó la tabla de medidas de esta publicación, así que no podemos calcular tu talle.</p><small>Podés preguntarle al vendedor.</small>";
+    } else if (mejor) {
+        clase = "ok";
+        cuerpo = "<p>Según tus medidas, te queda bien el talle <b>" + escaparHTMLNivan(mejor.talle) + "</b>.</p><small>Es una guía aproximada: comparamos tus medidas con la tabla de esta publicación.</small>";
+    } else {
+        clase = "alerta";
+        cuerpo = "<p>Ninguno de los talles de esta publicación es compatible con tus medidas.</p>" +
+            (ofreceAMedida ? "<small>Podés pedirla en el talle “A medida”.</small>" : "<small>Podés preguntarle al vendedor si tiene otro talle.</small>");
+    }
+
+    const viejo = contenido.querySelector(".avisoAyudaTalleNivan");
+    if (viejo) viejo.remove();
+    const boton = contenido.querySelector(".ayudaTalleBtn");
+    if (!boton) return;
+    const aviso = document.createElement("div");
+    aviso.className = "avisoMedidasTalle avisoAyudaTalleNivan " + clase;
+    aviso.innerHTML = '<button type="button" class="avisoMedidasTalleCerrar" aria-label="Cerrar" onclick="this.parentElement.remove()">×</button>' + cuerpo;
+    boton.insertAdjacentElement("afterend", aviso);
 }
 
 // Se usa al comprar o agregar al carrito: si el talle es "A medida" y no hay medidas, frena.

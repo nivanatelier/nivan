@@ -149,6 +149,16 @@
         return insigniaNivanHTML(dueno);
     }
 
+    // "Vendido por <nombre> ✓": la última palabra del nombre y el tilde van pegados. Si no entran en el renglón,
+    // bajan juntos al siguiente (así el tilde nunca queda solo y separado del nombre).
+    function vendidoPorHTMLNivan(producto) {
+        const nombre = String(obtenerNombreVendedorProducto(producto));
+        const corte = nombre.lastIndexOf(" ");
+        const inicio = corte >= 0 ? nombre.slice(0, corte + 1) : "";
+        const ultima = corte >= 0 ? nombre.slice(corte + 1) : nombre;
+        return "Vendido por " + inicio + '<span class="nombreConInsigniaNivan">' + ultima + insigniaVendedorProductoHTML(producto) + "</span>";
+    }
+
     // opciones.sinAMedida: en el detalle de la publicación no se muestra la etiqueta "A medida"
     // (ese dato ya está en la elección de talle).
     function obtenerEtiquetaVendedorHTML(producto, opciones) {
@@ -299,7 +309,7 @@
                     </p>
 
                     <p class="vendedor vendedorClickeable" onclick="event.stopPropagation(); abrirPerfilVendedorDesdeProducto(${producto.id})">
-                        Vendido por ${obtenerNombreVendedorProducto(producto)}${insigniaVendedorProductoHTML(producto)}
+                        ${vendidoPorHTMLNivan(producto)}
                     </p>
 
                     ${obtenerEtiquetaVendedorHTML(producto)}

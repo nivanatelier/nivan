@@ -867,6 +867,17 @@ function toggleVistosRecientementeBuscador() {
 function irAAyudaTalle() {
     cerrarProducto();
     irAPagina("paginaMedidas");
+    abrirPanelMedidasNivan();
+}
+
+// Deja abierto el panel "Medidas" (y la barra de arriba) para que la persona vea enseguida dónde cargarlas.
+function abrirPanelMedidasNivan() {
+    const tarjeta = document.getElementById('medidasCard');
+    if (!tarjeta) return;
+    tarjeta.classList.add('tipoCuerpoAbierto', 'panelMedidasAbierto');
+    const boton = document.getElementById('botonTipoCuerpoBarra');
+    if (boton) boton.setAttribute('aria-expanded', 'true');
+    cerrarGeneroMenu();
 }
 
 function guardarPerfilCorporal() {
@@ -1408,7 +1419,7 @@ function abrirProducto(id) {
 
                 <div class="detalleTienda">
                     <strong class="vendedorClickeable" onclick="abrirPerfilVendedorDesdeProducto(${producto.id})">
-                        Vendido por ${obtenerNombreVendedorProducto(producto)}${insigniaVendedorProductoHTML(producto)}
+                        ${vendidoPorHTMLNivan(producto)}
                     </strong>
                     ${obtenerEtiquetaVendedorHTML(producto, { sinAMedida: true })}
                     ${producto.reputacion ? `<p>${producto.reputacion}</p>` : ""}
@@ -1432,7 +1443,7 @@ function abrirProducto(id) {
                 <div class="detalleSeccion">
                     <h3>Elegí tu talle</h3>
 
-                    <button type="button" class="ayudaTalleBtn" onclick="irAAyudaTalle()">
+                    <button type="button" class="ayudaTalleBtn" onclick="ayudaTalleNivan(${producto.id})">
                         📏 ¿Qué talle me queda?
                     </button>
 

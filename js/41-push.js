@@ -53,13 +53,9 @@
         return !!(r && r.ok);
     }
 
-    // Se llama al cerrar sesión: este celular deja de recibir los avisos de esa cuenta.
+    // Se llama al cerrar sesión: el celular sigue recibiendo los avisos de esa cuenta aunque no estés adentro.
+    // Solo se apagan con "Desactivar avisos" (o si el permiso se revoca).
     window.quitarPushNivan = async function () {
-        try {
-            if (!soporta || !yo()) return;
-            const sub = await suscripcionActual();
-            if (sub) await apiNivan("/api/push/baja", { endpoint: sub.endpoint });
-        } catch (e) {}
         usuarioSuscripto = null;
     };
 

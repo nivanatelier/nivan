@@ -32,13 +32,22 @@
     window.pagoTemporalActivoNivan = function (pais) { const c = cuentaDe(pais || paisDeLaCuenta()); return !!(c && c.activo); };
 
     // ---- Datos de la cuenta de NIVAN ----
-    async function cargarDatos() {
-        if (datos || cargando || !hayCuenta()) return;
+    let promesaDatos = null;
+    function cargarDatos() {
+        if (datos) return Promise.resolve(datos);
+        if (!hayCuenta()) return Promise.resolve(null);
+        // Si ya hay una carga en curso, todos esperan a la misma y se redibuja al terminar (antes quedaba en "Cargando…").
+        if (promesaDatos) return promesaDatos;
         cargando = true;
-        try {
-            const r = await apiNivan("/api/pagos-temporal/datos");
-            if (r.ok) { datos = r; aplicarCheckout(); }
-        } finally { cargando = false; }
+        promesaDatos = (async function () {
+            try {
+                const r = await apiNivan("/api/pagos-temporal/datos?pais=" + paisDeLaCuenta());
+                if (r.ok) { datos = r; aplicarCheckout(); refrescarVistas(); }
+            } catch (e) {
+            } finally { cargando = false; promesaDatos = null; }
+            return datos;
+        })();
+        return promesaDatos;
     }
 
     // ---- 1) Checkout: solo transferencia ----
@@ -146,7 +155,7 @@
     function bloqueVendedor(p, pt) {
         if (pt.estado !== "confirmado") return "";
         const pais = paisPedido(p), uy = pais === "UY";
-        if (pt.liberado) return `<div class="pagoTempNivan confirmado"><strong>💸 Dinero liberado</strong><p>Te transferimos ${pt.netoMonto != null ? "<b>" + plata(p, pt.netoMonto) + "</b>" : "el pago"}${pt.liberadoEn ? " el " + fecha(pt.liberadoEn, pais) : ""}.</p>${detalleComisionNivan(p, pt)}</div>`;
+        if (pt.liberado) return `<div class="pagoTempNivan confirmado"><strong>💸 Dinero liberado</strong><p>Te transferimos ${pt.netoMonto != null ? "<b>" + plata(p, pt.netoMonto) + "</b>" : "el pago"}${pt.liberadoEn ? " el " + fecha(pt.liberadoEn, pais) : ""}.</p>${detalleComisionNivan(p, pt)}${pt.comprobanteLiberacion ? `<p><a href="${esc(pt.comprobanteLiberacion)}" target="_blank" rel="noopener">📄 Ver comprobante de la transferencia</a></p>` : ""}</div>`;
         if (pt.devuelto) return `<div class="pagoTempNivan"><strong>↩️ Pago devuelto al comprador</strong></div>`;
         const id = idSeguro(p.id);
         const cuenta = (pt.cobro && pt.cobro.cuenta) || "";
@@ -186,6 +195,31 @@
             const p = (typeof obtenerPedidosNivan === "function" ? obtenerPedidosNivan() : []).find(function (x) { return String(x.numeroPedido || x.id) === caja.dataset.numero || x.id === caja.dataset.numero; });
             if (p) caja.innerHTML = window.bloquePagoTemporalNivan(p, "compra");
         }
+    }
+
+    // ---- Pagos pendientes siempre a la vista en Mis compras ----
+    // Si saliste de la pantalla de compra, acá queda el aviso con el pedido que falta pagar.
+    function avisoPendientes() {
+        const lista = (typeof obtenerPedidosDelPaisNivan === "function" ? obtenerPedidosDelPaisNivan() : []).filter(function (p) {
+            return p.pagoTemporal && (p.pagoTemporal.estado === "esperando" || p.pagoTemporal.estado === "rechazado")
+                && (typeof esCompradorDelPedidoNivan === "function" ? esCompradorDelPedidoNivan(p) : true);
+        });
+        if (!lista.length) return "";
+        const grupos = {};
+        lista.forEach(function (p) { grupos[String(p.numeroPedido || p.id)] = 1; });
+        const n = Object.keys(grupos).length;
+        return `<div class="pagoTempNivan avisoPendientesNivan"><strong>💳 Tenés ${n} ${n === 1 ? "compra" : "compras"} para pagar</strong><p>Bajá hasta el pedido y tocá “Ya pagué” para subir tu comprobante.</p></div>`;
+    }
+    const renderMisComprasOriginal = window.renderizarMisCompras;
+    if (typeof renderMisComprasOriginal === "function") {
+        window.renderizarMisCompras = function () {
+            renderMisComprasOriginal.apply(this, arguments);
+            try {
+                const cont = document.getElementById("listaMisCompras");
+                const aviso = avisoPendientes();
+                if (cont && aviso) cont.insertAdjacentHTML("afterbegin", aviso);
+            } catch (e) {}
+        };
     }
 
     // Se llama desde el checkout, al terminar la compra: agrega el bloque de pago al comprobante.

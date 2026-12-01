@@ -126,7 +126,7 @@
             if (!r || !r.pedidos.length) { escribirResumen(caja, `<small>🚚 Envío por <b>Correo Uruguayo</b> · <b>gratis desde ${plata(cfgUY().gratisDesde, "UY")}</b> en productos.</small>`); return; }
             const variosUY = r.pedidos.length > 1;
             const lineaUY = r.envio === 0 ? `🚚 Envío por Correo Uruguayo: <b>gratis</b>` : `🚚 Envío por Correo Uruguayo: <b>${plata(r.envio, "UY")}</b>${variosUY ? ` (cada vendedor despacha por separado)` : ""}`;
-            const faltaUY = !variosUY && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta, "UY")} en productos para el envío gratis.</small>` : "";
+            const faltaUY = !variosUY && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta, "UY")} en productos de la misma tienda para el envío gratis.</small>` : "";
             escribirResumen(caja, `<small>${lineaUY}${faltaUY}<br>💰 Total a pagar: <b>${plata(r.total, "UY")}</b></small>`);
             return;
         }
@@ -138,7 +138,7 @@
         let linea;
         if (r.envio === 0) linea = `🚚 Envío: <b>gratis</b>`;
         else linea = `🚚 Envío ${r.tipo === "domicilio" ? "a domicilio" : "a sucursal"}: <b>${plata(r.envio)}</b>${varios ? ` (cada vendedor despacha por separado)` : ""}`;
-        const falta = !varios && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta)} en productos para el envío gratis.</small>` : "";
+        const falta = !varios && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta)} en productos de la misma tienda para el envío gratis.</small>` : "";
         escribirResumen(caja, `<small>${linea}${falta}<br>💰 Total a pagar: <b>${plata(r.total)}</b></small>`);
     }
 

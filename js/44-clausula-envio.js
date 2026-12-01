@@ -32,7 +32,7 @@
     async function verificarConServidor() {
         if (!usuarioActual || verificadaEnSesion[usuarioActual.id] || typeof apiNivan !== "function") return;
         const id = usuarioActual.id;
-        const r = await apiNivan("/api/vendedor/clausula-envio");
+        const r = await apiNivan("/api/vendedor/clausula-envio?pais=" + (esAR() ? "AR" : "UY"));
         if (!r.ok) return;
         verificadaEnSesion[id] = true;
         if (r.gratisDesde) { if (esAR()) gratisDesde = r.gratisDesde; else gratisDesdeUY = r.gratisDesde; }
@@ -42,8 +42,12 @@
     }
 
     // Devuelve true si ya puede seguir. Si no, muestra el cuadro y, cuando acepta, vuelve a llamar a "continuar".
+    // Las cuentas de administración (NIVAN es la dueña de la plataforma) no firman la cláusula de vendedor.
+    function esDuenaNivan() { return typeof esAdminNivan === "function" && esAdminNivan(); }
+
     window.exigirClausulaEnvioNivan = function (continuar) {
         if (!usuarioActual) return true;
+        if (esDuenaNivan()) return true;
         verificarConServidor();
         if (aceptadaAqui()) return true;
         abrirCuadro(continuar);
@@ -52,7 +56,7 @@
 
     // Si el servidor dice que falta la aceptación (la copia del celular estaba desactualizada), se pide de nuevo.
     window.olvidarClausulaEnvioNivan = function (continuar) {
-        if (!usuarioActual) return;
+        if (!usuarioActual || esDuenaNivan()) return;
         const o = leer(); delete o[usuarioActual.id]; guardar(o);
         verificadaEnSesion[usuarioActual.id] = true;
         abrirCuadro(continuar);
@@ -97,7 +101,7 @@
             if (!check.checked || !usuarioActual) return;
             const id = usuarioActual.id;
             aceptar.disabled = true; aceptar.textContent = "Guardando…";
-            const r = await apiNivan("/api/vendedor/clausula-envio", { acepto: true });
+            const r = await apiNivan("/api/vendedor/clausula-envio", { acepto: true, pais: esAR() ? "AR" : "UY" });
             if (!r.ok) {
                 aceptar.disabled = false; aceptar.textContent = "Aceptar y continuar";
                 error.textContent = r.error || "No se pudo guardar. Probá de nuevo.";

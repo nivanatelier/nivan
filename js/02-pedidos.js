@@ -454,6 +454,7 @@ function renderizarNotificaciones() {
                 <span>Te avisaremos cuando haya novedades.</span>
             </div>
         `;
+        actualizarBadgeNotificaciones();
         return;
     }
 
@@ -481,6 +482,7 @@ function renderizarNotificaciones() {
             }).join("")}
         </div>
     `;
+    actualizarBadgeNotificaciones();
 }
 
 // Saca una notificación puntual, sin tocar las demás.

@@ -1498,7 +1498,7 @@ function abrirEdicionPerfilLateral() {
         <div class="campoEditarPerfilLateral">
             <label for="editarNombrePerfilLateral">Tu nombre real</label>
             <input type="text" id="editarNombrePerfilLateral" value="${(usuarioActual.nombre || "").replace(/"/g, "&quot;")}">
-            <span class="avisoNombreDniNivan">⚠️ Tiene que ser tal cual figura en tu ${nombreDocumentoNivan()}.</span>
+            ${esAdminNivan() ? "" : `<span class="avisoNombreDniNivan">⚠️ Tiene que ser tal cual figura en tu ${nombreDocumentoNivan()}.</span>`}
         </div>
 
         <div class="campoEditarPerfilLateral">

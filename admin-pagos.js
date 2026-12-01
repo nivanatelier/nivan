@@ -188,6 +188,15 @@ function tarjetaPendiente(p) {
     return div;
 }
 
+function leerArchivo(archivo) {
+    return new Promise(function (ok, mal) {
+        const l = new FileReader();
+        l.onload = function () { ok(l.result); };
+        l.onerror = function () { mal(new Error("No se pudo leer el archivo.")); };
+        l.readAsDataURL(archivo);
+    });
+}
+
 function tarjetaLiberar(p, ahora) {
     const lista = p.liberarEl <= ahora;
     const div = el("div", "tarjeta" + (p.cancelado ? " cancelada" : (lista && p.cuenta ? " lista" : "")) + (!p.cuenta && !p.cancelado ? " sinCuenta" : ""));
@@ -229,6 +238,13 @@ function tarjetaLiberar(p, ahora) {
     }
     div.appendChild(detalle("Vendedor: " + (p.vendedorNombre || "-") + " · Comprador: " + (p.compradorNombre || "-") + " · Estado del pedido: " + (p.estadoPedido || "-")));
     div.appendChild(el("div", "cuentaNivan", "Transferir a (" + (p.rotuloCuenta || "CVU") + " / alias): " + (p.cuenta || "— sin cargar —")));
+    const campoComp = el("div", "detalle");
+    campoComp.appendChild(el("span", null, "📎 Comprobante de la transferencia (PDF o imagen, opcional): "));
+    const archivo = document.createElement("input");
+    archivo.type = "file";
+    archivo.accept = "application/pdf,image/png,image/jpeg,image/webp";
+    campoComp.appendChild(archivo);
+    div.appendChild(campoComp);
     const acciones = el("div", "acciones");
     const liberar = el("button", "si", "💸 Ya transferí al vendedor");
     const devolver = el("button", "no", "↩️ Devolver al comprador");
@@ -239,8 +255,15 @@ function tarjetaLiberar(p, ahora) {
         if (reclamoAbierto && !confirm("Este pedido tiene un reclamo del comprador. ¿Liberar igual el dinero al vendedor?")) return;
         if (!lista && !confirm("Todavía no pasaron los días de seguridad (se libera el " + fecha(p.liberarEl, p.pais) + "). ¿Marcarlo como liberado igual?")) return;
         if (!confirm("¿Ya le transferiste " + plata(p.pais, p.neto) + " a " + p.cuenta + "?\n(" + (p.envioReconocido > 0 ? "Productos " + plata(p.pais, p.productos) + " menos la comisión del " + p.comisionPorcentaje + "%: " + plata(p.pais, p.comision) + ", más " + plata(p.pais, p.envioReconocido) + " del envío" : "Total " + plata(p.pais, p.total) + " menos la comisión del " + p.comisionPorcentaje + "%: " + plata(p.pais, p.comision)) + ")\nSe le avisa al vendedor y no se puede deshacer.")) return;
+        let comprobante = "";
+        const arch = archivo.files && archivo.files[0];
+        if (arch) {
+            if (arch.size > 5 * 1024 * 1024) { alert("El archivo pesa más de 5 MB."); return; }
+            if (!/^(application\/pdf|image\/(png|jpeg|webp))$/.test(arch.type)) { alert("Tiene que ser PDF, JPG, PNG o WebP."); return; }
+            try { comprobante = await leerArchivo(arch); } catch (e) { alert(e.message); return; }
+        }
         liberar.disabled = devolver.disabled = true;
-        const r = await api("/api/admin/pagos-temporal/cerrar", { pedidoId: p.pedidoId, accion: "liberado", forzar: !!reclamoAbierto });
+        const r = await api("/api/admin/pagos-temporal/cerrar", { pedidoId: p.pedidoId, accion: "liberado", forzar: !!reclamoAbierto, comprobante: comprobante });
         if (!r.ok) { alert(r.error || "No se pudo marcar."); liberar.disabled = devolver.disabled = false; return; }
         cargar();
     };

@@ -2693,6 +2693,31 @@ a.etiquetaNivan, a.etiquetaNivan:visited { color:#4DA3FF; -webkit-text-fill-colo
             border-bottom: 1px solid #ddd;
             padding: 15px 0;
         }
+/* Los datos a la izquierda y la foto de la prenda a la derecha */
+.itemCarrito {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: flex-start;
+    gap: 14px;
+}
+.fotoItemCarrito {
+    width: 84px;
+    height: 112px;
+    object-fit: cover;
+    border-radius: 10px;
+    flex: 0 0 auto;
+    background: rgba(255,255,255,.08);
+}
+.fotoItemCarritoVacia {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 30px;
+}
+.infoItemCarrito {
+    flex: 1 1 auto;
+    min-width: 0;
+}
 .detalleItemCarrito {
     font-size: 13px;
     color: #d7dadc;
@@ -5476,6 +5501,8 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
    INSIGNIA OFICIAL DE NIVAN
    Tilde azul y negro: brilla, late y se mueve.
    ============================== */
+.nombreConInsigniaNivan { white-space: nowrap; }
+
 .insigniaNivan {
     display: inline-block;
     width: 1.2em;

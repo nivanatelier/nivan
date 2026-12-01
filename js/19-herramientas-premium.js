@@ -380,6 +380,15 @@ function htmlEstadoPremiumNivan(s) {
     const periodo = s.periodo === "anual" ? "anual" : "mensual";
     const pctAnual = Math.round(DESCUENTO_ANUAL_NIVAN * 100);
 
+    // Cuenta de NIVAN (dueños): todo gratis, sin vencimiento. No hay nada que renovar ni mejorar.
+    if (s.dueno) {
+        return `<div class="estadoPremiumNivan metalOroNivan">
+            <p class="etiquetaPlanActivoNivan">Cuenta de NIVAN</p>
+            <h3>${plan.icono} ${escaparHTMLNivan(plan.nombre)}</h3>
+            <p class="datoPremiumNivan">Gratis para siempre: no vence y no se paga.</p>
+        </div>`;
+    }
+
     // Con el plan pagado, el cuadro brilla igual que el plan: dorado (Tienda destacada) o plateado (Vidriera 3D).
     const metal = plan.id === "destacada" ? " metalOroNivan" : (plan.id === "vidriera3d" ? " metalPlataNivan" : "");
 
@@ -553,7 +562,7 @@ function htmlPrincipalPremiumNivan() {
         <p class="notaPremiumNivan">En cada espacio podés anunciar una sola publicación. Podés sacarla y poner otra de tus publicaciones cuando quieras.</p>
         ${espacios}
         ${plan.nivel >= 3 ? htmlEstadisticasPremiumNivan(actual) : ""}
-        <button type="button" class="botonCancelarPremiumNivan" onclick="cancelarPlanPremiumNivan()">Cancelar plan premium</button>
+        ${actual.dueno ? "" : `<button type="button" class="botonCancelarPremiumNivan" onclick="cancelarPlanPremiumNivan()">Cancelar plan premium</button>`}
     `;
 }
 
@@ -768,7 +777,7 @@ async function sincronizarPremiumNivan() {
     if (!usuarioActual || sincronizandoPremiumNivan) return;
     sincronizandoPremiumNivan = true;
     try {
-        const r = await apiNivan("/api/premium/estado");
+        const r = await apiNivan("/api/premium/estado?pais=" + (paisNivan() || "AR"));
         if (!r.ok || !usuarioActual) return;
         const antes = estadoPagoPremiumNivan && estadoPagoPremiumNivan.pago;
         estadoPagoPremiumNivan = r;
@@ -779,8 +788,8 @@ async function sincronizarPremiumNivan() {
         const srv = r.suscripcion;
         let cambio = false;
         if (srv) {
-            const nueva = Object.assign({ anuncios: {}, stats: {} }, local || {}, { plan: srv.plan, periodo: srv.periodo, inicio: srv.inicio, vence: srv.vence, pais: srv.pais, pagado: srv.pagado });
-            cambio = !local || local.plan !== nueva.plan || local.vence !== nueva.vence || local.pagado !== nueva.pagado;
+            const nueva = Object.assign({ anuncios: {}, stats: {} }, local || {}, { plan: srv.plan, periodo: srv.periodo, inicio: srv.inicio, vence: srv.vence, pais: srv.pais, pagado: srv.pagado, dueno: srv.dueno === true });
+            cambio = !local || local.plan !== nueva.plan || local.vence !== nueva.vence || local.pagado !== nueva.pagado || !!local.dueno !== !!nueva.dueno;
             premium[id] = nueva;
         } else if (local) {
             delete premium[id];     // el servidor no tiene un plan pago para esta cuenta
@@ -800,7 +809,7 @@ async function sincronizarPremiumNivan() {
 }
 
 async function pedirPagoPremiumNivan(tipo, idPlan, periodo) {
-    const r = await apiNivan("/api/premium/solicitar", { tipo: tipo, plan: idPlan, periodo: periodo });
+    const r = await apiNivan("/api/premium/solicitar", { tipo: tipo, plan: idPlan, periodo: periodo, pais: paisNivan() || "AR" });
     if (!r.ok) {
         alert(r.error || "No se pudo iniciar el pago. Probá de nuevo.");
         sincronizarPremiumNivan();

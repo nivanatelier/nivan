@@ -131,7 +131,7 @@
             guardarTodasLasNotificaciones(todas);
 
             if (typeof actualizarBadgeNotificaciones === "function") actualizarBadgeNotificaciones();
-            if (typeof renderizarNotificaciones === "function" && document.getElementById("listaNotificaciones")) renderizarNotificaciones();
+            if (typeof renderizarNotificaciones === "function" && document.getElementById("listaNotificacionesNivan")) renderizarNotificaciones();
         } finally {
             bajando = false;
         }
