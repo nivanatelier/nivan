@@ -143,6 +143,13 @@
         return `<span class="insigniaNivan" role="img" aria-label="Cuenta oficial verificada de NIVAN" title="Cuenta oficial verificada de NIVAN"><i class="insigniaNivanForma"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.6 3.6 7.4-7.7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></i></span>`;
     }
 
+    // ¿La publicación es de una cuenta oficial de NIVAN (AR o UY)? Esas tarjetas llevan el color violeta eléctrico, que no usa nadie más.
+    function esProductoOficialNivan(producto) {
+        if (!producto || !producto.vendedorId) return false;
+        const dueno = obtenerUsuariosNivan().find(function(u) { return u && u.id === producto.vendedorId; });
+        return usuarioTieneInsigniaNivan(dueno);
+    }
+
     function insigniaVendedorProductoHTML(producto) {
         if (!producto || !producto.vendedorId) return "";
         const dueno = obtenerUsuariosNivan().find(function(u) { return u && u.id === producto.vendedorId; });
@@ -262,7 +269,9 @@
             tarjeta.classList.add("producto");
 
             // Todas las publicaciones de una tienda con plan "Tienda destacada" salen en dorado animado.
-            if (tiendaDestacadaNivan(producto.vendedorId)) tarjeta.classList.add("productoDorado");
+            // La cuenta oficial de NIVAN va en violeta eléctrico y tiene prioridad sobre el dorado.
+            if (esProductoOficialNivan(producto)) tarjeta.classList.add("productoOficialNivan");
+            else if (tiendaDestacadaNivan(producto.vendedorId)) tarjeta.classList.add("productoDorado");
 
             const esAnuncioArriba = idsAnunciosMarketplaceNivan.has(producto.id)
                 && (idContenedor === "productos" || (idContenedor === "productosBusqueda" && ordenActual === "relevancia"));

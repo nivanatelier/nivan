@@ -603,7 +603,7 @@ function htmlPublicacionesPersonalesNivan(entradas, opciones) {
             : `<div class="avatarVacioFeedNivan">👤</div>`;
         const idVisible = u.idPublico ? `<span class="idTarjetaPostNivan">@${escaparHTMLNivan(u.idPublico)}</span>` : "";
         const foto = e.item.src ? `<img class="fotoTarjetaPostNivan" src="${escaparHTMLNivan(e.item.src)}" alt="Publicación">` : "";
-        return `<div class="tarjetaPostTextoNivan"${onclickDe(e)}>
+        return `<div class="tarjetaPostTextoNivan${usuarioTieneInsigniaNivan(u) ? " tarjetaOficialNivan" : ""}"${onclickDe(e)}>
             <div class="autorTarjetaPostNivan">${avatar}<div class="nombreTarjetaPostNivan">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${insigniaNivanHTML(u)}${idVisible}</div></div>
             <p class="textoTarjetaPostNivan">${textoConEtiquetasNivan(e.item.texto || "")}</p>
             ${foto}
