@@ -383,6 +383,17 @@ Cada compra con reclamo (devolución o reembolso) queda guardada en el pedido, c
 - Prueba: está dentro de `prueba-pagos-temporal.js`.
 - El DNI no se puede buscar: Nivan guarda solo las fotos del documento, no el número.
 
+## Devoluciones: 48 horas para que el vendedor resuelva y paso a NIVAN (DEVOLUCIONES)
+Código: `backend/devoluciones.js`, panel `admin-reclamos.html` y `js/02-pedidos.js` (tarjeta del reclamo). Pruebas: `prueba-devoluciones.js` (con servidor y base limpia, sin pagos por transferencia activados) y `prueba-devoluciones-tiempo.js` (sin servidor, mueve el reloj).
+- El comprador pide la devolución o el reembolso y la app lo manda directo al chat con el vendedor. El servidor anota el plazo: `DEVOLUCION_HORAS`, 48 por defecto (1 a 168). La app no puede cambiar ese plazo.
+- Si el vendedor la **acepta**, queda `aprobado` y NIVAN se suma: los dos reciben un aviso y un botón "Hablar con NIVAN" que abre un chat con la cuenta de NIVAN (la primera de `ADMIN_EMAILS` que exista, guardada en `reclamo.soporteId`).
+- Si la **rechaza** o pasan las 48 horas sin respuesta, queda `escalado` y lo resuelve NIVAN. Cada 10 minutos el servidor pasa a NIVAN lo vencido, y también lo hace en el momento si el vendedor intenta responder tarde. Un rechazo ya no cierra el caso: pasa a NIVAN.
+- NIVAN lo resuelve en `/admin-reclamos.html`: **Aprobar devolución** o **Cancelar devolución** si es injusta para el vendedor (en ese caso tiene que escribir el motivo, que ven el comprador y el vendedor). También puede cancelar una que todavía está con el vendedor. El panel tiene un botón para ver el historial de devoluciones del comprador.
+- El comprador puede cancelar su devolución mientras siga abierta (`solicitado`, `aprobado` o `escalado`). Una devolución cancelada o resuelta no se reabre.
+- Estados de `pedido.reclamo.estado`: `solicitado`, `aprobado`, `escalado`, `rechazado` (ya no se usa, queda por los reclamos viejos), `cancelado`, `completado`. Los campos `creadoEn`, `venceEl`, `escaladoEn`, `motivoEscalado`, `soporteId`, `resueltoPor`, `resolucion` y `canceladoPor` los escribe solo el servidor.
+- Un reclamo abierto (cualquiera menos `rechazado` o `cancelado`) frena la liberación del dinero al vendedor en el panel de pagos y no entra en el aviso de pagos listos para liberar.
+- Cuando se aprueba una devolución, el reembolso al comprador y la liberación del dinero siguen siendo manuales desde `admin-pagos.html`.
+
 ## Envío en Uruguay (Correo Uruguayo)
 
 - Uruguay tiene un solo envío, por **Correo Uruguayo**, de **$U 210** fijos (se cambia con la variable `ENVIO_UY_CORREO` en Render). No hay elección de sucursal/domicilio.

@@ -620,6 +620,11 @@ async function pedidosPorEstadoPago(estados) {
     const r = await pool.query("SELECT * FROM pedidos WHERE datos->'pagoTemporal'->>'estado' = ANY($1::text[]) ORDER BY creado ASC LIMIT 1000", [estados]);
     return r.rows.map(aPedido);
 }
+// Pedidos con una devolución o reembolso en alguno de esos estados. Los más viejos primero.
+async function pedidosConReclamo(estados) {
+    const r = await pool.query("SELECT * FROM pedidos WHERE datos->'reclamo'->>'estado' = ANY($1::text[]) ORDER BY creado ASC LIMIT 1000", [estados]);
+    return r.rows.map(aPedido);
+}
 async function crearPedidos(lista) {
     const c = await pool.connect();
     try {
@@ -788,7 +793,7 @@ module.exports = {
     chatPorId: chatPorId, guardarChat: guardarChat, mensajePorId: mensajePorId, agregarMensaje: agregarMensaje, actualizarMensaje: actualizarMensaje,
     chatsDeUsuarioDesde: chatsDeUsuarioDesde, mensajesDeUsuarioDesde: mensajesDeUsuarioDesde,
     reseniasPublicas: reseniasPublicas, reseniasDeUsuarioEn: reseniasDeUsuarioEn, reseniaPorId: reseniaPorId, crearResenia: crearResenia, borrarResenia: borrarResenia,
-    pedidoPorId: pedidoPorId, pedidosDeUsuario: pedidosDeUsuario, pedidosPorEstadoPago: pedidosPorEstadoPago, crearPedidos: crearPedidos, guardarPedido: guardarPedido,
+    pedidoPorId: pedidoPorId, pedidosDeUsuario: pedidosDeUsuario, pedidosPorEstadoPago: pedidosPorEstadoPago, pedidosConReclamo: pedidosConReclamo, crearPedidos: crearPedidos, guardarPedido: guardarPedido,
     usuarioPorIdPublico: usuarioPorIdPublico, usuariosBuscar: usuariosBuscar, fijarBaneo: fijarBaneo, fijarDesactivada: fijarDesactivada, idsBaneados: idsBaneados,
     crearReporte: crearReporte, reportesDeObjetivo: reportesDeObjetivo, contarReportesDeCuenta: contarReportesDeCuenta, cerrarReportes: cerrarReportes,
     publicacionPorId: publicacionPorId, publicacionesDeUsuario: publicacionesDeUsuario, publicacionesPorPais: publicacionesPorPais,

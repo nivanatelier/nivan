@@ -1,9 +1,10 @@
 // ==============================
 // CLÁUSULA: ENVÍO GRATIS A CARGO DEL VENDEDOR (Argentina y Uruguay)
 // ==============================
-// Antes de crear su tienda o de publicar, el vendedor tiene que aceptar que:
-//   - desde $100.000 (Argentina) o $U 1.500 (Uruguay) en productos por pedido el envío es gratis para el comprador, y
-//   - ese envío lo cubre el vendedor (NIVAN no se lo devuelve).
+// Antes de crear su tienda o de publicar, el vendedor tiene que aceptar la condición de venta. El cuadro le explica que:
+//   - el envío lo paga él, y NIVAN le devuelve ese monto junto con el pago de la venta,
+//   - el dinero tarda 30 días en liberarse y cobra: monto de producto − comisión + monto de envío (con un ejemplo),
+// y se acepta con "Leí y acepto los términos y condiciones". (El nombre de la cláusula y su versión siguen siendo los de siempre.)
 // La aceptación la guarda y la exige el servidor (backend/server.js: /api/vendedor/clausula-envio y /api/publicaciones/guardar).
 // Acá se muestra el cuadro y se recuerda en el celular qué versión aceptó cada cuenta, para no preguntar de nuevo.
 // Si se cambia el texto de la cláusula, subir VERSION_CLAUSULA_ENVIO acá y en server.js: todos tendrán que aceptarla otra vez.
@@ -63,22 +64,17 @@
         const ov = document.createElement("div");
         ov.id = "overlayClausulaEnvioNivan";
         ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;";
-        const monto = plata(montoPais());
+        const cuenta = esAR() ? "alias o CVU" : "alias o cuenta bancaria";
+        const ej = function (n) { return (esAR() ? "$" : "$U ") + formatearDineroNivan(n); };
         ov.innerHTML = `<div style="background:var(--fondo,#fff);color:var(--texto,#111);max-width:520px;width:100%;max-height:90vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;">
-            <div style="padding:14px 16px;font-weight:700;border-bottom:1px solid rgba(128,128,128,.3);">🚚 Envío gratis a cargo del vendedor</div>
-            <div style="padding:14px 16px;overflow:auto;flex:1;line-height:1.45;font-size:15px;">
-                <p style="margin-top:0;">Para vender en NIVAN tenés que aceptar esta condición:</p>
-                <ul style="padding-left:20px;margin:0 0 10px;">
-                    <li>Cuando los productos de un pedido llegan a <b>${monto}</b> (ya con los cupones descontados), el envío es <b>gratis para el comprador</b>.</li>
-                    <li><b>Ese envío lo pagás vos</b>, el vendedor. NIVAN no te lo devuelve ni lo descuenta del precio que paga el comprador.</li>
-                    <li>Si el pedido no llega a ${monto}, el comprador paga el envío y NIVAN te lo devuelve junto con el pago de la venta.</li>
-                    <li>Despachás el pedido con la empresa de envíos que prefieras y pagás el envío vos.</li>
-                    <li>Tenelo en cuenta al fijar tus precios. El monto de envío gratis puede cambiar con aviso previo, y solo para ventas posteriores al aviso.</li>
-                </ul>
-                <p class="notaPagoTempNivan" style="font-size:13px;opacity:.85;">Esta condición también está en los <a href="#" id="verTerminosClausulaEnvioNivan" style="text-decoration:underline;">Términos y condiciones</a> (sección 11).</p>
+            <div style="padding:16px;overflow:auto;flex:1;line-height:1.45;font-size:15px;">
+                <p style="margin-top:0;">Antes de vender tenés que aceptar esta condición:</p>
+                <p>Cuando un comprador compre tu producto, el envío lo pagás vos. Te pediremos un ${cuenta} para transferir el dinero que cobraste por el producto. Por motivos de seguridad, tu dinero tarda 30 días en liberarse y cobrás:</p>
+                <p><b>monto de producto − comisión + monto de envío</b></p>
+                <p>Ej: Publicaste tu producto a ${ej(50000)}<br>Menos la comisión<br><br>Cobrás: ${ej(42500)} + ${ej(18000)} del envío que previamente pagaste.</p>
                 <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;cursor:pointer;">
                     <input type="checkbox" id="checkClausulaEnvioNivan" style="width:auto;margin-top:3px;flex:none;">
-                    <span>Leí y acepto que el envío gratis desde ${monto} lo cubro yo como vendedor.</span>
+                    <span>Leí y acepto los <a href="#" id="verTerminosClausulaEnvioNivan" style="text-decoration:underline;">términos y condiciones</a></span>
                 </label>
                 <p id="errorClausulaEnvioNivan" style="color:#d33;font-size:14px;margin:8px 0 0;display:none;"></p>
             </div>

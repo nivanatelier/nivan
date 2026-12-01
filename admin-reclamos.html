@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- DEVOLUCIONES: panel para que las personas de Nivan resuelvan las devoluciones que el vendedor no resolvió. Se borra junto con backend/devoluciones.js -->
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Nivan · Devoluciones</title>
+<style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #0b0b0b; color: #f2f2f2; padding: 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 17px; margin: 24px 0 6px; }
+    p.aviso { color: #aaa; margin: 4px 0 16px; font-size: 14px; }
+    a.volver { color: #aaa; font-size: 14px; text-decoration: none; display: inline-block; margin: 0 14px 10px 0; }
+    .tarjeta { background: #161616; border: 1px solid #2a2a2a; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .tarjeta strong { display: block; font-size: 16px; }
+    .tarjeta .detalle { font-size: 13px; color: #aaa; margin: 3px 0; word-break: break-word; }
+    .tarjeta .motivo { font-size: 15px; margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: #0b0b0b; border: 1px dashed #444; word-break: break-word; }
+    .tarjeta.escalado { border-color: #f5b942; }
+    .tarjeta.aprobado { border-color: #4cd08a; }
+    .etiqueta { display: inline-block; font-size: 12px; font-weight: bold; padding: 2px 8px; border-radius: 999px; background: #2d2d2d; color: #fff; margin-right: 6px; }
+    .etiqueta.uy { background: #1565c0; }
+    .etiqueta.ar { background: #00838f; }
+    .etiqueta.ok { background: #2e7d32; }
+    .etiqueta.alerta { background: #e65100; }
+    button { border: 0; border-radius: 8px; padding: 10px 16px; font-size: 15px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    .si { background: #2e7d32; color: #fff; }
+    .no { background: #b3261e; color: #fff; }
+    .gris { background: #2d2d2d; color: #fff; }
+    .acciones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    #formClave { background: #161616; border: 1px solid #2a2a2a; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    #formClave input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #333; background: #0b0b0b; color: #fff; font-size: 16px; margin: 8px 0; }
+    #formClave button, .barra button.claro { background: #fff; color: #000; }
+    .barra { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+</style>
+</head>
+<body>
+<a class="volver" href="/">← Volver a la app</a><a class="volver" href="/admin-pagos.html">Pagos por transferencia</a><a class="volver" href="/admin-verificaciones.html">Revisar identidades</a>
+<h1>Devoluciones</h1>
+<p class="aviso" id="estado">Cargando…</p>
+<form id="formClave" hidden>
+    <label for="clave">Clave del panel</label>
+    <input id="clave" type="password" autocomplete="off" required>
+    <button type="submit">Entrar</button>
+</form>
+<div class="barra" id="barra" hidden>
+    <button type="button" class="claro" id="botonActualizar">Actualizar</button>
+    <button type="button" class="gris" id="botonSalir">Cerrar panel</button>
+</div>
+<div id="contenido" hidden>
+    <h2>Para resolver por NIVAN</h2>
+    <p class="aviso">El vendedor no respondió a tiempo o no aceptó la devolución. Hablá con las dos partes por el chat de la app (con tu cuenta de administradora) y después aprobá la devolución o cancelala si es injusta para el vendedor.</p>
+    <div id="listaEscalados"></div>
+    <h2>Todavía con el vendedor</h2>
+    <p class="aviso">Todavía no pasó su plazo, o ya la aceptó y está coordinando la devolución. Si ves que algo no corresponde, podés cancelarla igual.</p>
+    <div id="listaEnCurso"></div>
+</div>
+<script src="admin-reclamos.js"></script>
+</body>
+</html>

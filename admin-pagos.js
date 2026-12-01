@@ -198,7 +198,7 @@ function tarjetaLiberar(p, ahora) {
         div.appendChild(av);
     }
     if (p.reclamo && p.reclamo.estado) {
-        const nombres = { solicitado: "pendiente de respuesta", aprobado: "aprobado por el vendedor", rechazado: "rechazado", completado: "completado" };
+        const nombres = { solicitado: "pendiente de respuesta", aprobado: "aprobado por el vendedor", escalado: "lo está revisando NIVAN", rechazado: "rechazado", cancelado: "cancelado", completado: "completado" };
         div.appendChild(el("div", "avisoReclamo", "📣 Reclamo del comprador (" + (p.reclamo.tipo === "reembolso" ? "reembolso" : "devolución") + "): " + (nombres[p.reclamo.estado] || p.reclamo.estado) + "."));
         // HISTORIAL-DEVOLUCIONES: qué escribió en este reclamo y todos sus reclamos anteriores
         if (p.reclamo.motivo) div.appendChild(detalle("Motivo del reclamo: " + p.reclamo.motivo));
@@ -235,7 +235,7 @@ function tarjetaLiberar(p, ahora) {
     liberar.disabled = !p.cuenta || !!p.cancelado;
     if (p.cancelado) liberar.title = "Pedido cancelado: no se libera al vendedor";
     liberar.onclick = async function () {
-        const reclamoAbierto = p.reclamo && p.reclamo.estado && p.reclamo.estado !== "rechazado";
+        const reclamoAbierto = p.reclamo && p.reclamo.estado && p.reclamo.estado !== "rechazado" && p.reclamo.estado !== "cancelado";
         if (reclamoAbierto && !confirm("Este pedido tiene un reclamo del comprador. ¿Liberar igual el dinero al vendedor?")) return;
         if (!lista && !confirm("Todavía no pasaron los días de seguridad (se libera el " + fecha(p.liberarEl, p.pais) + "). ¿Marcarlo como liberado igual?")) return;
         if (!confirm("¿Ya le transferiste " + plata(p.pais, p.neto) + " a " + p.cuenta + "?\n(" + (p.envioReconocido > 0 ? "Productos " + plata(p.pais, p.productos) + " menos la comisión del " + p.comisionPorcentaje + "%: " + plata(p.pais, p.comision) + ", más " + plata(p.pais, p.envioReconocido) + " del envío" : "Total " + plata(p.pais, p.total) + " menos la comisión del " + p.comisionPorcentaje + "%: " + plata(p.pais, p.comision)) + ")\nSe le avisa al vendedor y no se puede deshacer.")) return;
@@ -257,7 +257,7 @@ function tarjetaLiberar(p, ahora) {
 }
 
 // ---- HISTORIAL-DEVOLUCIONES: todo lo que viene del servidor se escribe con textContent ----
-const NOMBRES_ESTADO_RECLAMO = { solicitado: "pendiente de respuesta", aprobado: "aprobado por el vendedor", rechazado: "rechazado", completado: "completado" };
+const NOMBRES_ESTADO_RECLAMO = { solicitado: "pendiente de respuesta", aprobado: "aprobado", escalado: "lo revisa NIVAN", rechazado: "rechazado", cancelado: "cancelado", completado: "completado" };
 function itemHistorial(x) {
     const d = el("div", "histItem");
     d.appendChild(el("strong", null, (x.tipo === "reembolso" ? "Reembolso" : "Devolución") + " · " + (NOMBRES_ESTADO_RECLAMO[x.estado] || x.estado || "-")));
@@ -275,7 +275,7 @@ function dibujarHistorial(h, contenedor, idPedidoActual) {
     caja.appendChild(el("strong", null, "Historial de devoluciones de " + (h.cuenta.nombre || "-")));
     caja.appendChild(detalle((h.cuenta.email || "") + (h.cuenta.idPublico ? " · ID " + h.cuenta.idPublico : "")));
     const res = el("div", "histResumen");
-    [["Compras", r.compras], ["Reclamos", r.reclamos + " (" + r.porcentaje + "% de sus compras)"], ["Aprobados", r.aprobados], ["Rechazados", r.rechazados], ["Pendientes", r.pendientes], ["Últimos 90 días", r.ultimos90dias]]
+    [["Compras", r.compras], ["Reclamos", r.reclamos + " (" + r.porcentaje + "% de sus compras)"], ["Aprobados", r.aprobados], ["Rechazados", r.rechazados], ["Cancelados", r.cancelados || 0], ["Pendientes", r.pendientes], ["Últimos 90 días", r.ultimos90dias]]
         .forEach(function (par) { res.appendChild(el("span", "num", par[0] + ": " + par[1])); });
     caja.appendChild(res);
     if (r.alerta) caja.appendChild(el("div", "histAlerta", "⚠️ Tiene varios reclamos o una proporción alta sobre sus compras. Mirá los comentarios de abajo antes de decidir (es una señal para revisar, no una prueba)."));

@@ -174,6 +174,8 @@ async function avisarPagosListos(ahora) {
         const f = await ctx.db.pedidoPorId(id);
         const pt = f && f.datos[CAMPO];
         if (!pt || pt.estado !== 'confirmado' || pt.liberado || pt.devuelto || f.datos.estado === 'cancelado') continue;
+        const rec = f.datos.reclamo;
+        if (rec && typeof rec === 'object' && rec.estado && rec.estado !== 'rechazado' && rec.estado !== 'cancelado') continue;   // DEVOLUCIONES: con un reclamo abierto no se libera, no tiene sentido avisar
         if (!(Number(pt.liberarEl) > 0) || pt.liberarEl > ahora) continue;
         if (pt.avisadoAdmin && ahora - pt.avisadoAdmin < RECORDATORIO_ADMIN) continue;
         pendientes.push(f);
@@ -481,7 +483,7 @@ function iniciar(contexto) {
         if (accion === 'liberado') {
             if (f.datos.estado === 'cancelado') return error(res, 409, 'Ese pedido fue cancelado: hay que devolverle el dinero al comprador, no liberarlo al vendedor.');
             const rec = f.datos.reclamo;
-            if (rec && typeof rec === 'object' && rec.estado !== 'rechazado' && b.forzar !== true) return error(res, 409, 'El comprador tiene un reclamo (' + txt(rec.estado, 20) + ') sobre este pedido. Revisalo antes de liberar.');
+            if (rec && typeof rec === 'object' && rec.estado !== 'rechazado' && rec.estado !== 'cancelado' && b.forzar !== true) return error(res, 409, 'El comprador tiene un reclamo (' + txt(rec.estado, 20) + ') sobre este pedido. Revisalo antes de liberar.');
         }
         const ahora = Date.now();
         f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? { liberado: true, liberadoEn: ahora, liberadoMonto: desglose(f.datos).neto, comisionMonto: desglose(f.datos).comision, comisionPorcentaje: COMISION_PORCENTAJE } : { devuelto: true, devueltoEn: ahora });

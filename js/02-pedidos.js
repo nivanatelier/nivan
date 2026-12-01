@@ -586,6 +586,12 @@ function abrirNotificacion(idNotificacion) {
         return;
     }
 
+    // Aviso solo para administración: una devolución que tiene que resolver NIVAN (DEVOLUCIONES).
+    if (notificacion.tipo === "reclamoAdmin") {
+        window.location.href = "admin-reclamos.html";
+        return;
+    }
+
     if (notificacion.tipo === "venta" && notificacion.pedidoId) {
         abrirGestionPedidosNivan();
         return;
@@ -854,12 +860,18 @@ function generarTarjetaPedidoNivan(p, modo) {
 // DEVOLUCIONES Y REEMBOLSOS
 // ==============================
 // pedido.reclamo = { tipo: "devolucion"|"reembolso", motivo, comentario, fecha,
-//   estado: "solicitado"|"aprobado"|"rechazado"|"completado", respuesta, historial }
+//   estado: "solicitado"|"aprobado"|"escalado"|"rechazado"|"cancelado"|"completado", respuesta, historial,
+//   venceEl, escaladoEn, motivoEscalado, soporteId, resolucion, canceladoPor }   (desde venceEl, los pone el servidor)
 // Solo el comprador de un pedido entregado, durante el mes en que NIVAN retiene el dinero (hasta pagoTemporal.liberarEl).
 // Pasado ese mes el dinero se le libera al vendedor y ya no se puede reclamar.
+// Al pedirla, la app lo manda directo al chat con el vendedor, que tiene HORAS_RESPUESTA_RECLAMO_NIVAN horas para resolverlo.
+// Si lo rechaza o no responde a tiempo, el servidor lo pasa a NIVAN ("escalado"). Si lo acepta, NIVAN se suma ("soporteId").
+// El comprador la puede cancelar mientras siga abierta, y NIVAN también.
 // "completado" lo marca el vendedor: el dinero todavía no se mueve desde la app.
 
 const DIAS_RECLAMO_NIVAN = 30;
+const HORAS_RESPUESTA_RECLAMO_NIVAN = 48;   // solo para mostrar el plazo antes de que el servidor lo confirme
+const ESTADOS_ABIERTOS_RECLAMO_NIVAN = ["solicitado", "aprobado", "escalado"];
 // Compra protegida: solo cubre lo que no llegó como se esperaba. No hay motivos de arrepentimiento ("no me gustó", etc.).
 const MOTIVOS_RECLAMO_NIVAN = ["No es lo que pedí", "Llegó dañada o con fallas", "Me llegó otro talle del que pedí"];
 
@@ -871,9 +883,18 @@ function soloAMedidaPedidoNivan(p) {
 const ESTADOS_RECLAMO_NIVAN = {
     solicitado: { icono: "⏳", texto: "Solicitud enviada" },
     aprobado: { icono: "✅", texto: "Aprobada" },
+    escalado: { icono: "⚖️", texto: "La revisa NIVAN" },
     rechazado: { icono: "❌", texto: "Rechazada" },
+    cancelado: { icono: "🚫", texto: "Cancelada" },
     completado: { icono: "💸", texto: "Reembolsado" }
 };
+
+function fechaHoraReclamoNivan(ms) {
+    return new Date(ms).toLocaleString("es", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " h";
+}
+function limiteRespuestaReclamoNivan(r) {
+    return Number(r.venceEl) > 0 ? Number(r.venceEl) : (Number(r.fecha) || Date.now()) + HORAS_RESPUESTA_RECLAMO_NIVAN * 3600000;
+}
 let pedidoReclamoNivan = null;
 
 function fechaEntregadoPedidoNivan(p) {
@@ -907,13 +928,35 @@ function reclamoHTMLNivan(p, modo) {
     let botones = "";
     let aviso = "";
 
+    const idSeg = escaparHTMLNivan(p.id);
+    const abierto = ESTADOS_ABIERTOS_RECLAMO_NIVAN.indexOf(r.estado) !== -1;
+
     if (modo === "venta" && r.estado === "solicitado") {
-        botones = `<button type="button" class="accionPedidoNivan" onclick="responderReclamoNivan('${escaparHTMLNivan(p.id)}', 'aprobado')">✅ Aceptar</button>
-            <button type="button" class="accionPedidoNivan secundaria" onclick="responderReclamoNivan('${escaparHTMLNivan(p.id)}', 'rechazado')">❌ Rechazar</button>`;
+        botones = `<button type="button" class="accionPedidoNivan" onclick="responderReclamoNivan('${idSeg}', 'aprobado')">✅ Aceptar</button>
+            <button type="button" class="accionPedidoNivan secundaria" onclick="responderReclamoNivan('${idSeg}', 'rechazado')">❌ Rechazar</button>`;
+        aviso = `<p>Tenés hasta el <b>${fechaHoraReclamoNivan(limiteRespuestaReclamoNivan(r))}</b> para resolverlo con el comprador. Si no respondés o no aceptás, lo revisa NIVAN.</p>`;
     } else if (modo === "venta" && r.estado === "aprobado") {
-        botones = `<button type="button" class="accionPedidoNivan" onclick="completarReclamoNivan('${escaparHTMLNivan(p.id)}')">💸 Marcar como reembolsado</button>`;
-    } else if (modo === "compra" && r.estado === "aprobado" && r.tipo === "devolucion") {
-        aviso = "<p>Enviá la prenda de vuelta al vendedor. Podés coordinarlo por el chat del pedido.</p>";
+        botones = `<button type="button" class="accionPedidoNivan" onclick="completarReclamoNivan('${idSeg}')">💸 Marcar como reembolsado</button>`;
+        aviso = "<p>NIVAN participa para coordinar la devolución con los dos.</p>";
+    } else if (modo === "compra" && r.estado === "solicitado") {
+        aviso = `<p>El vendedor tiene hasta el <b>${fechaHoraReclamoNivan(limiteRespuestaReclamoNivan(r))}</b> para resolverlo con vos por el chat. Si no responde o no te da una solución, lo revisa NIVAN.</p>`;
+    } else if (modo === "compra" && r.estado === "aprobado") {
+        aviso = (r.tipo === "devolucion" ? "<p>Enviá la prenda de vuelta al vendedor. Podés coordinarlo por el chat del pedido.</p>" : "") + "<p>NIVAN participa para coordinar la devolución con los dos.</p>";
+    } else if (r.estado === "escalado") {
+        aviso = `<p>NIVAN está revisando este caso y te escribe por el chat. ${r.motivoEscalado === "sin_respuesta" ? "El vendedor no respondió a tiempo." : "El vendedor no aceptó la devolución."}</p>`;
+    } else if (r.estado === "cancelado") {
+        aviso = `<p>${r.canceladoPor === "nivan" ? "NIVAN canceló la devolución." : (modo === "compra" ? "Cancelaste la devolución." : "El comprador canceló la devolución.")}</p>`;
+    }
+
+    // Charlar: con la otra persona mientras esté abierta, y con NIVAN cuando ya participa.
+    if (abierto) {
+        botones += `<button type="button" class="accionPedidoNivan secundaria" onclick="abrirChatDePedidoNivan('${idSeg}')">💬 Chat con ${modo === "compra" ? "el vendedor" : "el comprador"}</button>`;
+        if (r.estado === "aprobado" || r.estado === "escalado") {
+            botones += `<button type="button" class="accionPedidoNivan secundaria" onclick="hablarConNivanReclamoNivan('${idSeg}')">🛟 Hablar con NIVAN</button>`;
+        }
+    }
+    if (modo === "compra" && abierto) {
+        botones += `<button type="button" class="accionPedidoNivan secundaria" onclick="cancelarReclamoNivan('${idSeg}')">🚫 Cancelar devolución</button>`;
     }
 
     // Cada caso se resuelve una sola vez: cerrado, no se puede volver a reclamar ese pedido.
@@ -924,6 +967,7 @@ function reclamoHTMLNivan(p, modo) {
         <p>Motivo: ${escaparHTMLNivan(r.motivo)}</p>
         ${r.comentario ? `<p>${escaparHTMLNivan(r.comentario)}</p>` : ""}
         ${r.respuesta ? `<p>Respuesta del vendedor: ${escaparHTMLNivan(r.respuesta)}</p>` : ""}
+        ${r.resolucion ? `<p>Mensaje de NIVAN: ${escaparHTMLNivan(r.resolucion)}</p>` : ""}
         ${aviso}
         ${botones}
     </div>`;
@@ -1024,6 +1068,67 @@ function enviarReclamoNivan() {
     cerrarReclamoNivan();
     renderizarMisCompras();
     renderizarMisVentas();
+
+    // Directo al chat con el vendedor: tienen 48 horas para resolverlo entre los dos.
+    abrirChatReclamoNivan(p, ahora);
+}
+
+// Abre el chat del pedido con el vendedor y deja a la vista de los dos de qué se trata y hasta cuándo hay para resolverlo.
+function abrirChatReclamoNivan(p, ahora) {
+    if (!p || !p.vendedorId || !p.compradorId) return;
+    const ladosPedido = {};
+    ladosPedido[p.vendedorId] = "tienda";
+    ladosPedido[p.compradorId] = "personal";
+    abrirChatNivan(p.vendedorId, p.compradorId, {
+        clave: "rec-" + p.id,
+        texto: "↩️ " + (p.reclamo.tipo === "devolucion" ? "Devolución" : "Reembolso") + " del pedido " + (p.numeroPedido || p.id) + ". Motivo: " + p.reclamo.motivo +
+            ". El vendedor tiene hasta el " + fechaHoraReclamoNivan(limiteRespuestaReclamoNivan({ fecha: ahora })) + " para resolverlo con el comprador. Si no lo resuelven, lo revisa NIVAN."
+    }, "tienda", ladosPedido);
+}
+
+// Abre un chat con la cuenta de NIVAN que participa del reclamo.
+function hablarConNivanReclamoNivan(idPedido) {
+    if (!usuarioActual) return;
+    const p = obtenerPedidosNivan().find(function(x) { return x.id === idPedido; });
+    const soporte = p && p.reclamo && p.reclamo.soporteId;
+    if (!soporte) {
+        alert("NIVAN todavía se está sumando a este caso. Te va a escribir por el chat y te avisamos con una notificación.");
+        return;
+    }
+    if (soporte === usuarioActual.id) return;
+    const lados = {};
+    lados[soporte] = "personal";
+    lados[usuarioActual.id] = "personal";
+    abrirChatNivan(soporte, usuarioActual.id, {
+        clave: "rec-nivan-" + p.id,
+        texto: "🛟 NIVAN · devolución del pedido " + (p.numeroPedido || p.id)
+    }, "personal", lados);
+}
+
+// El comprador cancela su devolución mientras siga abierta.
+function cancelarReclamoNivan(idPedido) {
+    if (!usuarioActual) return;
+    const pedidos = obtenerPedidosNivan();
+    const p = pedidos.find(function(x) { return x.id === idPedido; });
+    if (!p || !p.reclamo || p.compradorId !== usuarioActual.id || ESTADOS_ABIERTOS_RECLAMO_NIVAN.indexOf(p.reclamo.estado) === -1) return;
+    if (!confirm("¿Cancelás la devolución? Ya no se va a revisar y no podés volver a pedirla para este pedido.")) return;
+
+    p.reclamo.estado = "cancelado";
+    p.reclamo.historial = (p.reclamo.historial || []).concat([{ estado: "cancelado", fecha: Date.now() }]);
+    guardarPedidosNivan(pedidos);
+
+    if (p.vendedorId) {
+        crearNotificacion(p.vendedorId, {
+            tipo: "reclamo",
+            icono: "🚫",
+            titulo: "Cancelaron la devolución",
+            texto: `Pedido ${escaparHTMLNivan(p.id)}`,
+            pedidoId: p.id
+        });
+    }
+
+    renderizarMisCompras();
+    renderizarMisVentas();
 }
 
 function cambiarEstadoReclamoNivan(idPedido, estadoActual, nuevoEstado, respuesta, aviso) {
@@ -1057,9 +1162,9 @@ function responderReclamoNivan(idPedido, decision) {
         return;
     }
 
-    const motivo = prompt("¿Por qué la rechazás? (opcional)", "");
+    const motivo = prompt("¿Por qué la rechazás? (opcional)\nSi la rechazás, el reclamo pasa a NIVAN para que lo revise.", "");
     if (motivo === null) return;
-    cambiarEstadoReclamoNivan(idPedido, "solicitado", "rechazado", motivo.trim(), { icono: "❌", titulo: "Rechazaron tu solicitud" });
+    cambiarEstadoReclamoNivan(idPedido, "solicitado", "rechazado", motivo.trim(), { icono: "❌", titulo: "Rechazaron tu devolución: la revisa NIVAN" });
 }
 
 function completarReclamoNivan(idPedido) {
