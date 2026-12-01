@@ -598,22 +598,9 @@ const FOTOS_VERIF = ['dniFrente', 'dniDorso', 'rostro'];
 // Código de la selfie: la persona lo escribe en un papel y lo sostiene junto a su cara. Lo emite el servidor (firmado, vale 60 minutos y se usa una sola vez),
 // así una foto vieja o de otra persona no puede tener el código. Quien revisa lo ve en el panel y lo compara con la foto.
 const VIDA_CODIGO_VERIF = 60 * 60 * 1000;
-// Un código usado se recuerda en DOS lugares: acá en memoria (candado instantáneo: dos envíos a la vez no pueden usar el mismo)
-// y en la base (colección COLECCION_CODIGOS_USADOS: sobrevive a un reinicio del servidor, así un código no se puede reusar dentro de sus 60 minutos).
-const codigosUsados = new Map();   // firma → hasta cuándo recordarla
-const COLECCION_CODIGOS_USADOS = 'codigoVerifUsado';   // clave = firma del código, valor = cuándo vence (ms)
+const codigosUsados = new Map();   // firma → hasta cuándo recordarla (se pierde al reiniciar: igual vence a los 60 minutos)
 function firmaCodigoVerif(codigo, vence) { return crypto.createHmac('sha256', (process.env.DNI_SECRETO || ADMIN_CLAVE || 'nivan') + ':codigo').update(codigo + '.' + vence).digest('hex'); }
 setInterval(function () { const t = Date.now(); codigosUsados.forEach(function (v, k) { if (v < t) codigosUsados.delete(k); }); }, 600 * 1000).unref();
-// Los códigos usados que ya vencieron se borran de la base: ya no hacen falta (un código vencido se rechaza igual).
-async function barridoCodigosUsados() {
-    try {
-        const ahora = Date.now();
-        const filas = (await db.conjuntoLeer(COLECCION_CODIGOS_USADOS)).filter(function (f) { return Number(f.valor) < ahora; });
-        for (const f of filas) await db.conjuntoQuitar(COLECCION_CODIGOS_USADOS, f.clave, f.valor);
-    } catch (e) { console.error('[identidad] no se pudieron limpiar los códigos usados:', e.message); }
-}
-setTimeout(barridoCodigosUsados, 20 * 1000).unref();
-setInterval(barridoCodigosUsados, 600 * 1000).unref();
 RUTAS['POST /api/verificacion/codigo'] = async function (req, res) {
     const espera = seg.limitar('verifcod:' + seg.ipDe(req), 40, 3600 * 1000);
     if (espera) return error(res, 429, 'Pediste muchos códigos. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
@@ -644,13 +631,7 @@ RUTAS['POST /api/verificacion'] = async function (req, res) {
         fotos[k] = v;
     }
     if (!codigoVerifValido(b.codigo)) return error(res, 400, 'El código de tu selfie venció o no es válido. Sacate la selfie de nuevo con el código que te muestra la app.');
-    const venceCodigo = Number(b.codigo.vence);
-    const firmaCodigo = firmaCodigoVerif(b.codigo.codigo, venceCodigo);
-    codigosUsados.set(firmaCodigo, venceCodigo);   // se reserva ya, antes de cualquier await
-    if (await db.conjuntoTiene(COLECCION_CODIGOS_USADOS, firmaCodigo, String(venceCodigo))) {
-        return error(res, 400, 'El código de tu selfie venció o no es válido. Sacate la selfie de nuevo con el código que te muestra la app.');
-    }
-    await db.conjuntoAgregar(COLECCION_CODIGOS_USADOS, firmaCodigo, String(venceCodigo));
+    codigosUsados.set(firmaCodigoVerif(b.codigo.codigo, Number(b.codigo.vence)), Number(b.codigo.vence));
     const previa = u.verificacion || {};
     const nueva = { estado: 'pendiente', enviada: Date.now(), bloqueoReclamos: !!previa.bloqueoReclamos, codigo: b.codigo.codigo };
     await db.guardarVerificacion(u.id, nueva, fotos);
@@ -732,8 +713,7 @@ RUTAS['POST /api/admin/verificacion/ver'] = async function (req, res) {
     const b = await leerJSON(req);
     const fotos = await db.fotosVerificacion(String(b.usuarioId || ''));
     if (!fotos) return error(res, 404, 'Ya no hay fotos para esa persona.');
-    const uVer = await db.usuarioPorId(String(b.usuarioId || ''));
-    responder(res, 200, { ok: true, fotos: fotos, codigo: (uVer && uVer.verificacion && uVer.verificacion.codigo) || '' });
+    responder(res, 200, { ok: true, fotos: fotos });
 };
 // Gente ya aprobada (la más antigua primero), con la opción de ver/borrar sus fotos y de cancelar su identidad.
 RUTAS['POST /api/admin/aprobadas'] = async function (req, res) {
@@ -798,8 +778,6 @@ RUTAS['POST /api/admin/verificacion/resolver'] = async function (req, res) {
         motivo: b.decision === 'rechazada' ? String(b.motivo || 'No pudimos validar tus fotos.').slice(0, 200) : '',
         bloqueoReclamos: !!u.verificacion.bloqueoReclamos
     };
-    // Al aprobar las fotos se guardan (hasta que se borren), así que se guarda también el código para poder volver a compararlas. Al rechazar las fotos se borran: el código ya no sirve.
-    if (b.decision === 'aprobada') nueva.codigo = u.verificacion.codigo || '';
     await db.resolverVerificacion(id, nueva, b.decision === 'aprobada');
     console.log('[admin] ' + admin.email + ' ' + b.decision + ' a ' + u.email);
     responder(res, 200, { ok: true });

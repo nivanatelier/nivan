@@ -61,7 +61,6 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     r = await comprar([item(A, 2)]);
     chequear('compra 2 de A → 200', r.e === 200, r.t);
     const pedidoA = r.j.pedidos && r.j.pedidos[0];
-    const numeroA = r.j.numeroPedido;
     chequear('A queda con 3', (await stockDe(A)) === 3, await stockDe(A));
 
     console.log('No se puede comprar más de lo que hay');
@@ -97,16 +96,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
         n.historial = n.historial.concat([{ estado: 'cancelado', fecha: Date.now() }]);
         return post('/api/pedidos/actualizar', { pedido: n }, cookie);
     };
-    // El pago se confirma en el panel: recién ahí la vendedora ve el pedido y puede actuar sobre él.
-    const confirmarPago = async function (numero, comprador) {
-        await post('/api/pagos-temporal/comprobante', { numeroPedido: numero, foto: PNG }, comprador.c);
-        return post('/api/admin/pagos-temporal/resolver', { numeroPedido: numero, decision: 'confirmar' }, admin);
-    };
-    r = await confirmarPago(numeroA, comp);
-    chequear('(preparación) se confirma el pago de A', r.e === 200, r.t);
-    r = await get('/api/pedidos', vend.c);
-    const pedidoAv = r.j.pedidos.find(function (x) { return x.id === pedidoA.id; });
-    r = await cancelar(pedidoAv, vend.c);
+    r = await cancelar(pedidoA, vend.c);
     chequear('la vendedora cancela el pedido de 2 de A → 200', r.e === 200, r.t);
     chequear('A vuelve de 2 a 4', (await stockDe(A)) === 4, await stockDe(A));
     r = await get('/api/pedidos', vend.c);
