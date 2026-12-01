@@ -512,6 +512,7 @@ function enviarPreguntaVendedor() {
         abrirCuenta();
         return;
     }
+    if (typeof exigirSinSuspensionNivan === "function" && !exigirSinSuspensionNivan("comentarios")) return;   // moderación: suspendida/o para comentar y preguntar
 
     const texto = limpiarTextoNivan(document.getElementById("textoPreguntaVendedor").value, 300).trim();
 

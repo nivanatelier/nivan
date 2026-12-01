@@ -4,7 +4,8 @@
 // En las cuentas de administración (ADMIN_EMAILS), "Reportar" se convierte en "Moderar" y abre esta ventana:
 //   1. Si el panel está bloqueado, pide la clave del panel (ADMIN_CLAVE).
 //   2. Muestra la cuenta responsable y los reportes de esa publicación o perfil.
-//   3. Permite suspender para comprar / vender / ambos por unos días, banear para siempre, descartar los reportes o cancelar.
+//   3. Permite suspender por unos días (comprar, vender y publicar productos, publicar posts y/o comentar: se pueden marcar varias),
+//      banear para siempre, BORRAR el post, comentario o publicación que se está moderando, descartar los reportes o cancelar.
 // Todo el permiso se revisa en el servidor: si alguien abriera esta ventana sin ser admin, el servidor le responde 403.
 
 (function () {
@@ -29,6 +30,7 @@
 .panelModeracionNivan .modOpcion.activa { outline:2px solid #fff; }
 .panelModeracionNivan .modOpcion.peligro { background:#3a1717; }
 .panelModeracionNivan .modOpcion input { margin:0; }
+.panelModeracionNivan .modPeligro { background:#5a1a1a; border-color:#8a2a2a; color:#ffd7d7; }
 .panelModeracionNivan input[type=number], .panelModeracionNivan input[type=password], .panelModeracionNivan textarea { width:100%; box-sizing:border-box; padding:10px; border-radius:8px; border:1px solid #444; background:#111; color:#fff; font-size:15px; margin-top:6px; }
 .panelModeracionNivan textarea { min-height:70px; resize:vertical; }
 .panelModeracionNivan .modError { color:#ff8a80; font-size:13px; min-height:18px; margin:8px 0 0; }
@@ -86,7 +88,10 @@
         if (b.permanente) return "🚫 Baneada para siempre";
         const hasta = " hasta el " + new Date(b.hasta).toLocaleDateString("es-UY");
         if (a === "todo") return "⏳ Baneada" + hasta;
-        return "⏳ Suspendida para " + (a === "comprar" ? "comprar" : a === "vender" ? "vender" : "comprar y vender") + hasta;
+        const nombres = { comprar: "comprar", vender: "vender y publicar productos", posts: "publicar posts", comentarios: "comentar y preguntar" };
+        const lista = (a === "comprar_vender" ? ["comprar", "vender"] : a.split("+")).filter(function (x) { return nombres[x]; }).map(function (x) { return nombres[x]; });
+        const que = lista.length > 1 ? lista.slice(0, -1).join(", ") + " y " + lista[lista.length - 1] : lista[0] || "algunas acciones";
+        return "⏳ Suspendida para " + que + hasta;
     }
 
     function fecha(ms) { return new Date(ms).toLocaleDateString("es-UY") + " " + new Date(ms).toLocaleTimeString("es-UY", { hour: "2-digit", minute: "2-digit" }); }
@@ -189,34 +194,51 @@
         panel.appendChild(el("strong", "", "Tomar una medida"));
         panel.lastChild.style.display = "block";
         panel.lastChild.style.margin = "12px 0 6px";
-        const opciones = [
-            { v: "comprar", t: "⏳ Suspender para comprar" },
-            { v: "vender", t: "⏳ Suspender para vender" },
-            { v: "comprar_vender", t: "⏳ Suspender para comprar y vender" },
-            { v: "permanente", t: "🚫 Banear para siempre", peligro: true }
+        // Suspensión temporal: se pueden marcar varias acciones a la vez. "Banear para siempre" es aparte y excluye a las demás.
+        const acciones = [
+            { v: "comprar", t: "🛒 Comprar" },
+            { v: "vender", t: "🏷️ Vender y publicar productos" },
+            { v: "posts", t: "📝 Publicar posts" },
+            { v: "comentarios", t: "💬 Comentar y hacer preguntas" }
         ];
-        let elegida = "";
-        const filas = [];
+        const marcadas = {};
+        let permanente = false;
+        const filasAcc = [];
         const diasCaja = el("div");
         const dias = el("input"); dias.type = "number"; dias.min = "1"; dias.max = "3650"; dias.value = "7"; dias.inputMode = "numeric";
         diasCaja.append(el("div", "modMeta", "¿Cuántos días dura la suspensión?"), dias);
         diasCaja.style.display = "none";
         diasCaja.style.marginBottom = "8px";
-
-        opciones.forEach(function (o) {
-            const fila = el("label", "modOpcion" + (o.peligro ? " peligro" : ""));
-            const radio = el("input"); radio.type = "radio"; radio.name = "medidaModeracionNivan"; radio.value = o.v;
-            radio.onchange = function () {
-                elegida = o.v;
-                filas.forEach(function (f) { f.classList.remove("activa"); });
-                fila.classList.add("activa");
-                diasCaja.style.display = o.v === "permanente" ? "none" : "block";
-                error.textContent = "";
+        panel.appendChild(el("div", "modMeta", "Suspender por unos días (marcá una o más):"));
+        const filaPerm = el("label", "modOpcion peligro");
+        const checkPerm = el("input"); checkPerm.type = "checkbox"; checkPerm.value = "permanente";
+        function refrescar() {
+            const alguna = acciones.some(function (o) { return marcadas[o.v]; });
+            diasCaja.style.display = alguna && !permanente ? "block" : "none";
+            filaPerm.classList.toggle("activa", permanente);
+            filasAcc.forEach(function (f) { f.fila.classList.toggle("activa", !!marcadas[f.v]); });
+            error.textContent = "";
+        }
+        acciones.forEach(function (o) {
+            const fila = el("label", "modOpcion");
+            const caja = el("input"); caja.type = "checkbox"; caja.value = o.v;
+            caja.onchange = function () {
+                marcadas[o.v] = caja.checked;
+                if (caja.checked && permanente) { permanente = false; checkPerm.checked = false; }
+                refrescar();
             };
-            fila.append(radio, el("span", "", o.t));
-            filas.push(fila);
+            fila.append(caja, el("span", "", o.t));
+            filasAcc.push({ v: o.v, fila: fila, caja: caja });
             panel.appendChild(fila);
         });
+        checkPerm.onchange = function () {
+            permanente = checkPerm.checked;
+            if (permanente) filasAcc.forEach(function (f) { f.caja.checked = false; marcadas[f.v] = false; });
+            refrescar();
+        };
+        filaPerm.append(checkPerm, el("span", "", "🚫 Banear para siempre"));
+        panel.appendChild(el("div", "modMeta", "O bien:"));
+        panel.appendChild(filaPerm);
         panel.appendChild(diasCaja);
 
         const motivo = el("textarea"); motivo.maxLength = 300; motivo.placeholder = "Motivo (la persona lo va a ver)";
@@ -228,19 +250,22 @@
         const cancelar = el("button", "modCancelar", "Cancelar"); cancelar.onclick = cerrar;
         const aplicar = el("button", "modAplicar", "Aplicar");
         aplicar.onclick = async function () {
-            if (!elegida) { error.textContent = "Elegí qué medida tomar."; return; }
+            const elegidas = acciones.filter(function (o) { return marcadas[o.v]; }).map(function (o) { return o.v; });
+            if (!permanente && !elegidas.length) { error.textContent = "Elegí qué medida tomar."; return; }
             const txtMotivo = motivo.value.trim();
             if (txtMotivo.length < 3) { error.textContent = "Escribí el motivo (la persona lo va a ver)."; return; }
             const cuerpo = { usuarioId: c.id, motivo: txtMotivo, reporte: { tipo: objetivo.tipo, objetivoId: objetivo.id } };
             let pregunta;
-            if (elegida === "permanente") {
+            if (permanente) {
                 cuerpo.tipo = "permanente"; cuerpo.alcance = "todo";
                 pregunta = "¿Banear PARA SIEMPRE a " + c.nombre + "? No va a poder volver a entrar.";
             } else {
                 const n = Number(dias.value);
                 if (!Number.isInteger(n) || n < 1 || n > 3650) { error.textContent = "Los días tienen que ser un número entero entre 1 y 3650."; return; }
-                cuerpo.tipo = "temporal"; cuerpo.alcance = elegida; cuerpo.dias = n;
-                pregunta = "¿Suspender a " + c.nombre + " para " + (elegida === "comprar" ? "comprar" : elegida === "vender" ? "vender" : "comprar y vender") + " por " + n + " día(s)?";
+                cuerpo.tipo = "temporal"; cuerpo.acciones = elegidas; cuerpo.dias = n;
+                const nombres = { comprar: "comprar", vender: "vender y publicar productos", posts: "publicar posts", comentarios: "comentar y preguntar" };
+                const lista = elegidas.map(function (x) { return nombres[x]; });
+                pregunta = "¿Suspender a " + c.nombre + " para " + (lista.length > 1 ? lista.slice(0, -1).join(", ") + " y " + lista[lista.length - 1] : lista[0]) + " por " + n + " día(s)?";
             }
             if (!confirm(pregunta)) return;
             aplicar.disabled = true;
@@ -253,6 +278,28 @@
         };
         botones.append(cancelar, aplicar);
         panel.appendChild(botones);
+
+        // Borrar lo que se está moderando (post, comentario o publicación). Usa el mismo motivo de arriba, que la persona va a ver.
+        if (["post", "comentario", "publicacion"].indexOf(objetivo.tipo) >= 0) {
+            const nombreCosa = { post: "post", comentario: "comentario", publicacion: "publicación" }[objetivo.tipo];
+            const borrar = el("button", "modSecundario modPeligro", "🗑️ Borrar este " + nombreCosa);
+            borrar.onclick = async function () {
+                const txtMotivo = motivo.value.trim();
+                if (txtMotivo.length < 3) { error.textContent = "Escribí el motivo arriba (la persona lo va a ver) para poder borrar."; motivo.focus(); return; }
+                if (!confirm("¿Borrar este " + nombreCosa + " de " + c.nombre + "? No se puede deshacer.")) return;
+                borrar.disabled = true;
+                const q = await apiNivan("/api/admin/contenido/borrar", { tipo: objetivo.tipo, objetivoId: objetivo.id, motivo: txtMotivo });
+                borrar.disabled = false;
+                if (q.estado === 423) return pintarClave();
+                if (!q.ok) { error.textContent = q.error || "No se pudo borrar."; return; }
+                limpiar(); titulo();
+                panel.appendChild(el("div", "modCaja", "🗑️ Listo: el " + nombreCosa + " se borró y los reportes quedaron resueltos."));
+                const act = el("button", "modSecundario", "Cerrar y actualizar");
+                act.onclick = function () { location.reload(); };
+                panel.appendChild(act);
+            };
+            panel.appendChild(borrar);
+        }
 
         if (pendientes) {
             const descartar = el("button", "modSecundario", "Descartar los reportes (no hace falta tomar medidas)");

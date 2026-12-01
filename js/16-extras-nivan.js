@@ -243,6 +243,7 @@ function cancelarRespuestaPostNivan() {
 
 function enviarComentarioPostNivan() {
     if (!usuarioActual) { pedirLoginPostNivan(); return; }
+    if (typeof exigirSinSuspensionNivan === "function" && !exigirSinSuspensionNivan("comentarios")) return;   // moderación: suspendida/o para comentar
     const input = document.getElementById("inputComentarioPostNivan");
     const texto = limpiarTextoNivan(input.value, 300).trim();
     if (!texto) return;

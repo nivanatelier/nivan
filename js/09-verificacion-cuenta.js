@@ -348,6 +348,37 @@ function comprimirImagenADataURLNivan(archivo) {
     });
 }
 
+// Fecha exacta de una verificación (día y hora). Si falta o es 0 (antes se veía "31 dic 1969") devuelve "" y no se muestra ninguna fecha inventada.
+function fechaExactaVerifNivan(timestamp) {
+    const n = Number(timestamp);
+    if (!(n > 86400000)) return "";
+    try {
+        const idioma = typeof paisNivan === "function" && paisNivan() === "UY" ? "es-UY" : "es-AR";
+        return new Date(n).toLocaleString(idioma, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+        return new Date(n).toLocaleString();
+    }
+}
+// "Enviada el … · Revisada el …" (solo las fechas que existen).
+function lineaFechasVerifNivan(enviada, revisada) {
+    const e = fechaExactaVerifNivan(enviada), r = fechaExactaVerifNivan(revisada);
+    const partes = [];
+    if (e) partes.push("Enviada el " + escaparHTMLNivan(e));
+    if (r) partes.push("Revisada el " + escaparHTMLNivan(r));
+    return partes.length ? partes.join("<br>") : "";
+}
+// Historial: una línea por cada vez que se revisó tu verificación, con su fecha exacta.
+function historialVerifHtmlNivan(v) {
+    const h = v && Array.isArray(v.historial) ? v.historial.slice().reverse() : [];
+    if (!h.length) return "";
+    const nombres = { aprobada: "✅ Aprobada", rechazada: "❌ Rechazada", cancelada: "🚫 Cancelada" };
+    return `<h3 class="subtituloSoporteNivan">Historial de verificaciones</h3>` + h.map(function (x) {
+        const fechas = lineaFechasVerifNivan(x.enviada, x.revisada) || "Fecha no registrada";
+        const motivo = x.motivo && x.estado !== "aprobada" ? `<br><span>Motivo: ${escaparHTMLNivan(x.motivo)}</span>` : "";
+        return `<div class="estadoVerificacionNivan"><strong>${nombres[x.estado] || escaparHTMLNivan(x.estado)}</strong><br><span>${fechas}</span>${motivo}</div>`;
+    }).join("");
+}
+
 function abrirEstadoVerificacionNivan() {
     if (!usuarioActual) {
         abrirPerfilLateral();
@@ -375,12 +406,12 @@ function abrirEstadoVerificacionNivan() {
     `;
 
     if (estado === "aprobada") {
-        cuerpo = `<div class="estadoVerificacionNivan aprobadaNivan"><strong>✅ Verificada</strong><br><span>Revisada el ${escaparHTMLNivan(formatearFechaLoginNivan(v.revisada))}. </span></div>`;
+        cuerpo = `<div class="estadoVerificacionNivan aprobadaNivan"><strong>✅ Verificada</strong><br><span>${lineaFechasVerifNivan(v.enviada, v.revisada) || "Fecha de revisión no registrada."}</span></div>${historialVerifHtmlNivan(v)}`;
     } else if (estado === "pendiente") {
-                cuerpo = `<div class="estadoVerificacionNivan pendienteNivan"><strong>⏳ Pendiente de revisión</strong><br><span>La enviaste el ${escaparHTMLNivan(formatearFechaLoginNivan(v.enviada))}. Te avisamos cuando esté revisada. Podés vender cuando la aprobemos.</span></div>`;
+                cuerpo = `<div class="estadoVerificacionNivan pendienteNivan"><strong>⏳ Pendiente de revisión</strong><br><span>${fechaExactaVerifNivan(v.enviada) ? "La enviaste el " + escaparHTMLNivan(fechaExactaVerifNivan(v.enviada)) + ". " : ""}Te avisamos cuando esté revisada. Podés vender cuando la aprobemos.</span></div>`;
     } else if (estado === "rechazada") {
-                cuerpo = `<div class="estadoVerificacionNivan rechazadaNivan"><strong>❌ Rechazada</strong><br><span>Motivo: ${escaparHTMLNivan(v.motivo || "las fotos no se pudieron validar")}. Volvé a cargarlo para poder comprar.</span></div>
-            <h3 class="subtituloSoporteNivan">Enviar de nuevo</h3>${formulario}`;
+                cuerpo = `<div class="estadoVerificacionNivan rechazadaNivan"><strong>❌ Rechazada</strong><br><span>Motivo: ${escaparHTMLNivan(v.motivo || "las fotos no se pudieron validar")}. Volvé a cargarlo para poder comprar.</span>${lineaFechasVerifNivan(v.enviada, v.revisada) ? "<br><span>" + lineaFechasVerifNivan(v.enviada, v.revisada) + "</span>" : ""}</div>
+            <h3 class="subtituloSoporteNivan">Enviar de nuevo</h3>${formulario}${historialVerifHtmlNivan(v)}`;
     } else {
                 cuerpo = `<div class="estadoVerificacionNivan"><strong>Sin verificar</strong><br><span>Mientras no cargues tu ${nombreDocumentoNivan()} no vas a poder comprar. Podés cargarlo ahora o más tarde.</span></div>${formulario}`;
     }

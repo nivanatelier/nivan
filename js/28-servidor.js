@@ -1,19 +1,20 @@
 // ==============================
 // NIVAN · Conexión con el servidor (cuentas y sesión)
 // ==============================
-// Lo que el servidor dice de la cuenta con sesión: si es de administración y si tiene suspensiones (comprar/vender).
+// Lo que el servidor dice de la cuenta con sesión: si es de administración y si tiene suspensiones (comprar, vender, publicar posts, comentar).
 let estadoCuentaNivan = null;
 function esAdminNivan() {
     return !!(usuarioActual && estadoCuentaNivan && estadoCuentaNivan.id === usuarioActual.id && estadoCuentaNivan.admin);
 }
-// accion: "comprar" o "vender". Avisa el motivo y devuelve false si la cuenta está suspendida para eso.
+// accion: "comprar", "vender", "posts" o "comentarios". Avisa el motivo y devuelve false si la cuenta está suspendida para eso.
 // (Es solo comodidad: el servidor exige lo mismo al publicar y al crear un pedido, y ahí no se puede saltar.)
 function exigirSinSuspensionNivan(accion) {
     if (!usuarioActual || !estadoCuentaNivan || estadoCuentaNivan.id !== usuarioActual.id) return true;
     const r = estadoCuentaNivan.restriccion;
     if (!r || !r[accion]) return true;
     if (r.hasta && r.hasta < Date.now()) return true;
-    alert("No podés " + (accion === "vender" ? "vender" : "comprar") + " hasta el " + new Date(r.hasta).toLocaleDateString("es-UY") + "." + (r.motivo ? " Motivo: " + r.motivo : ""));
+    const que = { comprar: "comprar", vender: "vender ni publicar productos", posts: "publicar posts", comentarios: "comentar ni hacer preguntas" }[accion] || "hacer esto";
+    alert("No podés " + que + " hasta el " + new Date(r.hasta).toLocaleDateString("es-UY") + "." + (r.motivo ? " Motivo: " + r.motivo : ""));
     return false;
 }
 
