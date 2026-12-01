@@ -5608,6 +5608,10 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     box-shadow: 0 0 12px rgba(176, 38, 255, 0.55), 0 0 22px rgba(255, 46, 147, 0.28);
     animation: oficialNivanBrillo 3.2s ease-in-out infinite;
 }
+/* Fondo de la tarjeta: el gris azulado de siempre, apenas teñido de violeta para que no desentone con las demás */
+.producto.productoOficialNivan {
+    background: linear-gradient(160deg, #3d3a5e 0%, #473a62 55%, #503a62 100%);
+}
 .tarjetaPostTextoNivan.tarjetaOficialNivan {
     background: linear-gradient(135deg, rgba(176, 38, 255, 0.16), rgba(255, 46, 147, 0.10));
     border-color: transparent;
