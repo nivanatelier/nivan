@@ -39,6 +39,20 @@
     #formClave input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #333; background: #0b0b0b; color: #fff; font-size: 16px; margin: 8px 0; }
     #formClave button, .barra button.claro { background: #fff; color: #000; }
     .barra { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    /* HISTORIAL-DEVOLUCIONES */
+    .buscadorHist { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; }
+    .buscadorHist input { flex: 1; min-width: 200px; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #333; background: #0b0b0b; color: #fff; font-size: 16px; }
+    .buscadorHist button { background: #fff; color: #000; }
+    .histCaja { background: #101010; border: 1px solid #2a2a2a; border-radius: 10px; padding: 10px; margin: 8px 0; }
+    .histCaja.alerta { border-color: #e65100; }
+    .histResumen { font-size: 14px; margin: 4px 0 8px; }
+    .histResumen .num { display: inline-block; margin: 0 10px 4px 0; padding: 3px 9px; border-radius: 999px; background: #2d2d2d; font-size: 13px; }
+    .histAlerta { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #3a1c06; color: #ffcc99; font-size: 13px; }
+    .histItem { border-top: 1px solid #2a2a2a; padding: 8px 0; font-size: 13px; }
+    .histItem .coment { margin: 4px 0; padding: 6px 8px; border-radius: 6px; background: #1d1d1d; color: #ddd; white-space: pre-wrap; word-break: break-word; }
+    .histItem .resp { margin: 4px 0; padding: 6px 8px; border-radius: 6px; background: #162016; color: #cfe8cf; white-space: pre-wrap; word-break: break-word; }
+    .histItem .detalle { font-size: 12px; color: #aaa; }
+    .botonCoincidencia { display: block; width: 100%; text-align: left; margin: 6px 0; background: #1d1d1d; color: #fff; }
 </style>
 </head>
 <body>
@@ -55,9 +69,19 @@
     <button type="button" class="gris" id="botonSalir">Cerrar panel</button>
 </div>
 <div id="contenido" hidden>
+    <h2 id="tituloHistorial">Historial de devoluciones por persona</h2>
+    <p class="aviso">Buscá a un comprador por nombre, ID, email o número de pedido y mirá todos sus reclamos con lo que escribió en cada uno. Sirve para evaluar si pide devoluciones de forma repetida para obtener un beneficio.</p>
+    <form class="buscadorHist" id="formHistorial">
+        <input id="textoHistorial" type="text" autocomplete="off" placeholder="Nombre, ID, email o pedido" required minlength="2">
+        <button type="submit">Buscar</button>
+    </form>
+    <div id="resultadoHistorial"></div>
     <h2 id="tituloPendientes">Comprobantes por verificar</h2>
-    <p class="aviso">Mirá en tu banco que la plata llegó a la cuenta del país correcto, por el monto exacto, y recién ahí confirmá.</p>
+    <p class="aviso">Mirá en tu banco que la plata llegó a la cuenta del país correcto, por el monto exacto. Para confirmar te pide escribir el monto que ves en el banco, y si no coincide con el pedido no deja confirmar.</p>
     <div id="listaPendientes"></div>
+    <h2 id="tituloPremium">Planes premium por verificar</h2>
+    <p class="aviso">Pagos de vendedores que contratan, renuevan o mejoran un plan. Al confirmar se activa el plan automáticamente. Igual que arriba: mirá en el banco el monto exacto.</p>
+    <div id="listaPremium"></div>
     <h2 id="tituloLiberar">Pagos por liberar a vendedores</h2>
     <p class="aviso">De la fecha de liberación más cercana a la más lejana. Transferile al vendedor y después tocá “Ya transferí”.</p>
     <div id="listaLiberar"></div>

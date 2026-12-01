@@ -944,7 +944,7 @@
 <footer class="piePaginaNivan">
     <p>© 2026 NIVAN. Todos los derechos reservados.</p>
     <p>¿Necesitás ayuda? Escribinos.</p>
-    <p>💬 Escribinos por WhatsApp: <a class="enlaceTerminos" href="https://wa.me/5492646096550" target="_blank" rel="noopener noreferrer">+54 9 264 609-6550</a></p>
+    <p>💬 Escribinos por WhatsApp: <a id="enlaceWhatsappNivan" class="enlaceTerminos" href="https://wa.me/5492646096550" target="_blank" rel="noopener noreferrer">+54 9 264 609-6550</a></p>
     <p>✉️ Email: <a class="enlaceTerminos" href="mailto:nivanatelier@gmail.com">nivanatelier@gmail.com</a></p>
     <p><span class="enlaceTerminos" onclick="abrirTerminos()">Leer términos y condiciones</span></p>
     <p><button type="button" class="botonPoliticaPrivacidadNivan" onclick="abrirPoliticaPrivacidadNivan()">Política de privacidad</button></p>
@@ -2199,8 +2199,8 @@
             </div>
 
             <div class="campo">
-                <label>Biometría facial: sacate una selfie ahora</label>
-                <input type="file" id="registroFoto_rostro" accept="image/*" capture="user" onchange="elegirFotoRegistroNivan('rostro', this)">
+                <label>Biometría facial: sacate una selfie ahora, con un código en un papel</label>
+                <button type="button" class="botonAgregarGuardadoNivan" onclick="abrirSelfieVerificacionNivan('registro')">📷 Sacarme la selfie con el código</button>
                 <span class="okFotoNivan" id="okFotoReg_rostro"></span>
             </div>
 
@@ -2730,6 +2730,8 @@
 <script src="js/40-cupones-servidor.js"></script>
 <script src="js/41-push.js"></script>
 <script src="js/42-pagos-temporal.js"></script>   <!-- PAGOS-TEMPORAL -->
+<script src="js/43-envios.js"></script>   <!-- ENVÍOS -->
+<script src="js/44-clausula-envio.js"></script>   <!-- ENVÍOS: cláusula del envío gratis a cargo del vendedor -->
 <script>
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () { navigator.serviceWorker.register("/sw.js").catch(function () {}); });

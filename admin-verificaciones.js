@@ -57,6 +57,14 @@ async function cargar() {
     r.pendientes.forEach(function (p) { lista.appendChild(tarjeta(p)); });
 }
 
+// Caja con el código que tiene que verse en la selfie (en un papel junto a la cara). textoSin: qué decir si no hay código.
+function cajaCodigoSelfie(codigo, textoSin) {
+    const caja = document.createElement("div");
+    caja.style.cssText = "margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(255,200,0,.18);font-size:15px;flex:1 1 100%;";
+    caja.textContent = codigo ? "🔢 Código que tiene que verse en la selfie (en un papel junto a la cara): " + codigo : textoSin;
+    return caja;
+}
+
 function tarjeta(p) {
     const div = document.createElement("div"); div.className = "tarjeta";
     const info = document.createElement("div");
@@ -80,22 +88,40 @@ function tarjeta(p) {
         ver.remove();
     };
     const si = document.createElement("button"); si.className = "si"; si.textContent = "Aprobar";
-    si.onclick = function () { resolver(p, "aprobada", ""); };
+    si.onclick = function () {
+        const dni = prompt("Número de documento que figura en la foto (solo números). NO se guarda: sirve para detectar el mismo documento en otra cuenta.", "");
+        if (dni === null) return;
+        resolver(p, "aprobada", "", dni);
+    };
     const no = document.createElement("button"); no.className = "no"; no.textContent = "Rechazar";
     no.onclick = function () {
-        const motivo = prompt("Motivo del rechazo (se lo mostramos a la persona):", "No pudimos validar tus fotos.");
-        if (motivo === null) return;
-        resolver(p, "rechazada", motivo);
+        const lista = MOTIVOS_RECHAZO.map(function (m, i) { return (i + 1) + ") " + m; }).join("\n");
+        const resp = prompt("Motivo del rechazo (se lo mostramos a la persona). Escribí el número o tu propio texto:\n" + lista, "1");
+        if (resp === null) return;
+        const n = Number(resp.trim());
+        const motivo = Number.isInteger(n) && n >= 1 && n <= MOTIVOS_RECHAZO.length ? MOTIVOS_RECHAZO[n - 1] : resp.trim();
+        resolver(p, "rechazada", motivo || MOTIVOS_RECHAZO[0]);
     };
     acciones.append(ver, si, no);
     const titulo = document.createElement("strong"); titulo.textContent = p.nombre + " (" + p.idPublico + ")";
-    div.append(titulo, info, fotos, acciones);
+    const codigo = cajaCodigoSelfie(p.codigo, "⚠️ Esta solicitud no tiene código de selfie (se envió con una versión vieja de la app).");
+    div.append(titulo, info, codigo, fotos, acciones);
     return div;
 }
 
-async function resolver(p, decision, motivo) {
+// Motivos de rechazo más comunes: la persona los ve tal cual y puede volver a subir las fotos.
+const MOTIVOS_RECHAZO = [
+    "Las fotos están borrosas o muy oscuras. Volvé a sacarlas con buena luz.",
+    "El documento sale cortado o tapado. Tiene que verse completo.",
+    "El nombre del documento no coincide con el de tu cuenta.",
+    "El documento está vencido o no es legible.",
+    "La foto del torso no coincide con el documento o no se ve bien.",
+    "Parece una foto de otra pantalla o una copia. Mandá el documento original.",
+    "En la selfie no se ve el código en un papel junto a tu cara, o no es el que te mostró la app."
+];
+async function resolver(p, decision, motivo, dni) {
     if (!confirm((decision === "aprobada" ? "¿Aprobar a " : "¿Rechazar a ") + p.nombre + "?")) return;
-    const r = await api("/api/admin/verificacion/resolver", { usuarioId: p.id, decision: decision, motivo: motivo });
+    const r = await api("/api/admin/verificacion/resolver", { usuarioId: p.id, decision: decision, motivo: motivo, dni: dni });
     if (!r.ok) { alert(r.error || "No se pudo guardar."); return; }
     cargar();
 }
@@ -234,6 +260,7 @@ async function cargarAprobadas() {
                 ver.disabled = false;
                 if (!f.ok) { alert(f.error || "No se pudieron cargar las fotos."); return; }
                 fotos.innerHTML = "";
+                fotos.appendChild(cajaCodigoSelfie(f.codigo, "⚠️ Esta identidad se aprobó sin código de selfie (antes de que existiera): no hay nada con qué comparar el papel."));
                 Object.keys(NOMBRES).forEach(function (k) {
                     const fig = document.createElement("figure"), img = document.createElement("img");
                     img.src = f.fotos[k]; img.alt = NOMBRES[k];

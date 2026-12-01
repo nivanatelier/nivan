@@ -28,6 +28,7 @@ revisá este archivo: lo que declarás tiene que coincidir con lo que la app hac
 | | Dirección (*Address*) | Dirección, ciudad y código postal del pedido | Sí, al comprar | Funcionalidad (entregar el pedido al vendedor) |
 | | Número de teléfono (*Phone number*) | Teléfono del pedido | Sí, al comprar | Funcionalidad |
 | Información financiera (*Financial info*) | Historial de compras (*Purchase history*) | Pedidos: prendas, total, método elegido ("Tarjeta", "Mercado Pago"), estado | Sí, al comprar o vender | Funcionalidad |
+| | Historial de compras (*Purchase history*) — pagos | Pedidos y planes premium pagados por transferencia: monto, estado del pago y **foto del comprobante** que sube la persona (el pago se hace fuera de la app, en su banco) | Sí, para pagar un pedido o un plan premium | Funcionalidad; Prevención de fraude, seguridad y cumplimiento |
 | Fotos y videos (*Photos and videos*) | Fotos (*Photos*) y Videos (*Videos*) | Fotos/videos de publicaciones, foto de perfil, portafolio, **fotos del documento y selfie de verificación** | Verificación: sí para comprar/vender. El resto: opcional | Funcionalidad; Prevención de fraude, seguridad y cumplimiento |
 | Mensajes (*Messages*) | Otros mensajes en la app (*Other in-app messages*) | Chats y preguntas al vendedor | Opcional | Funcionalidad |
 | Actividad en la app (*App activity*) | Otro contenido generado por usuarios (*Other user-generated content*) | Reseñas, comentarios, publicaciones del feed, reportes | Opcional | Funcionalidad; Prevención de fraude, seguridad y cumplimiento |
@@ -45,7 +46,7 @@ Notas:
 | Dato | Por qué no |
 |---|---|
 | Ubicación (aproximada o precisa) | `geolocation` solo se usa para probar el permiso en Privacidad → Permisos; nunca se envía. La ciudad del pedido es una dirección que escribe la persona. |
-| Datos de tarjeta / información de pago | La app no cobra: "Mercado Pago" todavía no está conectado. Marca, últimos 4 dígitos, titular y vencimiento de tarjetas guardadas quedan **solo en el celular** (no pasan por el servidor). |
+| Datos de tarjeta / información de pago | La app no procesa pagos con tarjeta: se paga por transferencia bancaria fuera de la app y solo se sube la foto del comprobante (declarada arriba). "Mercado Pago" todavía no está conectado. Marca, últimos 4 dígitos, titular y vencimiento de tarjetas guardadas quedan **solo en el celular** (no pasan por el servidor). Si se conecta una pasarela de pago, hay que revisar esta sección. |
 | Medidas del cuerpo, salud y fitness | `nivanPerfilCorporal` y el modelo 3D quedan solo en el celular. |
 | Contactos, calendario, SMS, llamadas, archivos | No se leen. |
 | Audio | No se graba. La cámara se usa para la selfie y fotos; no hay micrófono. |
@@ -78,15 +79,14 @@ público, y comprador/vendedor ven nombre, teléfono y dirección del pedido que
 - Eliminación: **Sí**, con las dos vías de arriba. Al eliminar se borran la cuenta, sesiones, publicaciones,
   reseñas, chats, dispositivos, fotos de verificación y las fotos/videos en Cloudinary. **Se conservan** los pedidos ya
   hechos en el historial de la otra persona. Si Play lo pregunta, declará esa excepción.
-- Las fotos del documento y la selfie se borran del servidor cuando termina la revisión.
+- Las fotos del documento y la selfie se borran del servidor: al instante si la verificación se rechaza y automáticamente a los 7 días (`VERIF_FOTOS_DIAS`) si se aprueba. Del número del documento solo se guarda una huella cifrada (HMAC) para detectar el mismo documento en dos cuentas.
 
 ## 6. Antes de enviar el formulario, corregí esto
 
-1. **`privacidad.html` tiene el contacto sin completar**: `[PEGAR-CORREO-DE-CONTACTO]`.
-   Corré `node backend/generar-privacidad.js tu-correo@ejemplo.com` y volvé a desplegar. Sin eso Google rechaza la política.
+1. ~~`privacidad.html` tenía el contacto sin completar~~ **Resuelto**: ya tiene nivanatelier@gmail.com y la fecha. Si cambiás algo en `js/27-legal.js`, corré `node backend/generar-privacidad.js nivanatelier@gmail.com` de nuevo.
 2. ~~La política decía cosas que el servidor no hace~~ **Resuelto**: `js/27-legal.js` (Términos cláusula 5 y Política cláusulas 1, 2, 3, 5, 6 y 10)
-   ahora describe lo que el servidor hace de verdad: las fotos del documento y la selfie se borran siempre al terminar la revisión,
-   no se guarda ninguna huella del documento y solo se conserva el resultado de la verificación y el registro de las sanciones.
+   ahora describe lo que el servidor hace de verdad: las fotos del documento y la selfie se borran (rechazo: al instante; aprobación: a los 7 días),
+   del número del documento solo se guarda una huella cifrada (no el número) y solo se conserva el resultado de la verificación y el registro de las sanciones.
    Se corrió `generar-privacidad.js`, así que `privacidad.html` ya está al día (solo falta el correo, punto 1).
 3. ~~Registros técnicos~~ **Resuelto**: la política ya nombra la IP, el navegador y el dispositivo, igual que el formulario.
 4. **La app carga código desde terceros mientras funciona**: `face-api` y sus modelos desde `cdn.jsdelivr.net`,
