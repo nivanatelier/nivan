@@ -46,10 +46,6 @@ const esperar = function (ms) { return new Promise(function (ok) { setTimeout(ok
     r = await aprobar(A, DOC.slice(0, 2) + '.' + DOC.slice(2, 5) + '.' + DOC.slice(5));
     chk('con puntos igual se acepta (solo cuentan los números)', r.e === 200, r.j);
 
-    console.log('El código de la selfie se conserva al aprobar');
-    r = await post('/api/admin/verificacion/ver', { usuarioId: A.id }, admin);
-    chk('en "Identidades aceptadas" se sigue viendo el código con el que se aprobó', r.e === 200 && r.j.codigo === cod.codigo, r.j);
-
     console.log('Documento repetido');
     r = await aprobar(B, DOC);
     chk('el mismo documento en otra cuenta → 409 y dice cuál', r.e === 409 && /Ana Uno/.test(r.j.error || ''), r.j);

@@ -533,6 +533,8 @@ obtenerPublicacionesNivan().forEach(function(publicacion) {
 
 // Las publicaciones de todos los países se ven en el catálogo. Cada una guarda su país (las viejas sin país cuentan como Argentina).
 
+    // Textos por país (WhatsApp, moneda, etc.) primero, para que no dependan de que el resto del arranque no falle.
+    try { aplicarPaisEnPantallaNivan(); } catch (e) {}
     actualizarFavoritos();
     // Dibuja el carrito guardado y su contador apenas abre la app
     // (antes el número quedaba en 0 hasta abrir el carrito).
@@ -542,7 +544,7 @@ obtenerPublicacionesNivan().forEach(function(publicacion) {
     renderizarVistosRecientemente();
     revisarBajasDePrecio();
     actualizarBadgeNotificaciones();
-    aplicarPaisEnPantallaNivan();
+    try { aplicarPaisEnPantallaNivan(); } catch (e) {}
     abrirProductoDesdeURL();
 
 // Variables para poder pausar/reanudar el render loop

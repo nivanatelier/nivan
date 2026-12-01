@@ -217,7 +217,7 @@ async function elegirFotoRegistroNivan(clave, input) {
 }
 
 // ----- Selfie con código: cámara en vivo + código que da el servidor -----
-// destino: "perfil" (Estado de verificación) o "registro" (crear cuenta). La selfie SOLO se puede sacar con la cámara en el momento: no hay selector de archivos ni galería.
+// destino: "perfil" (Estado de verificación) o "registro" (crear cuenta). Si el navegador no deja abrir la cámara, se usa el selector de fotos con cámara frontal.
 async function abrirSelfieVerificacionNivan(destino) {
     const previo = document.getElementById("overlaySelfieNivan");
     if (previo) previo.remove();
@@ -233,6 +233,7 @@ async function abrirSelfieVerificacionNivan(destino) {
         <div style="font-size:42px;font-weight:800;letter-spacing:8px;margin:4px 0 8px;">${escaparHTMLNivan(r.codigo)}</div>
         <video id="videoSelfieNivan" autoplay playsinline muted style="width:100%;border-radius:8px;background:#000;display:none;transform:scaleX(-1);"></video>
         <img id="imagenSelfieNivan" alt="Tu selfie" style="width:100%;border-radius:8px;display:none;">
+        <div id="alternativaSelfieNivan" style="display:none;margin:8px 0;"><input type="file" id="archivoSelfieNivan" accept="image/*" capture="user"></div>
         <p id="errorSelfieNivan" style="color:#d33;font-size:14px;margin:6px 0;display:none;"></p>
         <div style="display:flex;gap:8px;margin-top:10px;">
             <button type="button" class="botonCuenta" id="cancelarSelfieNivan" style="flex:1;opacity:.8;">Cancelar</button>
@@ -243,6 +244,8 @@ async function abrirSelfieVerificacionNivan(destino) {
 
     const video = document.getElementById("videoSelfieNivan");
     const imagen = document.getElementById("imagenSelfieNivan");
+    const alternativa = document.getElementById("alternativaSelfieNivan");
+    const archivo = document.getElementById("archivoSelfieNivan");
     const error = document.getElementById("errorSelfieNivan");
     const boton = document.getElementById("tomarSelfieNivan");
     let flujo = null, foto = null;
@@ -263,23 +266,11 @@ async function abrirSelfieVerificacionNivan(destino) {
     }
 
     document.getElementById("cancelarSelfieNivan").onclick = cerrar;
-    async function abrirCamara() {
-        error.style.display = "none";
-        try {
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");
-            flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-            video.srcObject = flujo; video.style.display = "block";
-            boton.textContent = "Tomar foto";
-        } catch (e) {
-            flujo = null;
-            const denegado = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
-            error.textContent = denegado
-                ? "NIVAN necesita permiso para usar la cámara. Activalo desde los ajustes del sitio (el candado al lado de la dirección) y tocá \"Reintentar cámara\". La selfie tiene que sacarse en el momento: no se puede subir desde la galería."
-                : "No pudimos abrir la cámara. Cerrá otras apps que la estén usando o probá con otro navegador, y tocá \"Reintentar cámara\". La selfie no se puede subir desde la galería.";
-            error.style.display = "block";
-            boton.textContent = "Reintentar cámara";
-        }
-    }
+    archivo.onchange = async function() {
+        if (!archivo.files || !archivo.files[0] || !/^image\//.test(archivo.files[0].type)) return;
+        try { mostrarFoto(await comprimirImagenADataURLNivan(archivo.files[0])); alternativa.style.display = "none"; }
+        catch (e) { error.textContent = "No se pudo leer esa imagen. Probá de nuevo."; error.style.display = "block"; }
+    };
     boton.onclick = function() {
         if (foto) { usar(foto); return; }
         if (flujo && video.videoWidth) {
@@ -290,11 +281,20 @@ async function abrirSelfieVerificacionNivan(destino) {
             c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
             mostrarFoto(c.toDataURL("image/jpeg", 0.8));
         } else {
-            abrirCamara();
+            archivo.click();
         }
     };
 
-    abrirCamara();
+    try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");
+        flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+        video.srcObject = flujo; video.style.display = "block";
+    } catch (e) {
+        alternativa.style.display = "block";
+        error.textContent = "No pudimos abrir la cámara. Sacate la selfie con el botón de abajo, con el código en un papel.";
+        error.style.display = "block";
+        boton.textContent = "Elegir foto";
+    }
 }
 
 function limpiarFotoNivan(idInput, idAviso, almacen, clave) {

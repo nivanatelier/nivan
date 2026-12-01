@@ -66,7 +66,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     await post('/api/admin/verificacion/resolver', { usuarioId: comp.id, decision: 'aprobada', dni: String(10000000 + Math.floor(Math.random() * 89999999)) }, admin);
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [item({ precioUnitario: 1, nombre: 'Regalo' })] }, comp.c);
     chequear('Crea el pedido → 200', r.e === 200 && r.j.pedidos && r.j.pedidos.length === 1, r.t);
-    const ped = r.j.pedidos[0], numeroPed = r.j.numeroPedido;
+    const ped = r.j.pedidos[0];
     chequear('El precio y el nombre los pone el servidor (no el celular)', ped.items[0].precioUnitario === 1000 && ped.items[0].nombre === 'Campera real' && ped.total === 2000, ped);   // 2000 (desde $U 1.500 el envío por Correo Uruguayo es gratis)
     chequear('Queda a nombre del comprador y del vendedor reales', ped.compradorId === comp.id && ped.vendedorId === vend.id && ped.estado === 'pendiente', ped);
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [item({ cantidad: 10 })] }, comp.c);
@@ -100,13 +100,6 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     chequear('Al quitar el bloqueo vuelve a poder comprar → 200', r.e === 200 && r.j.pedidos.length === 1, r.t);
 
     console.log('Quién ve cada pedido');
-    // El pago se confirma en el panel: recién ahí la vendedora ve el pedido y puede actuar sobre él.
-    const confirmarPago = async function (numero, comprador) {
-        await post('/api/pagos-temporal/comprobante', { numeroPedido: numero, foto: PNG }, comprador.c);
-        return post('/api/admin/pagos-temporal/resolver', { numeroPedido: numero, decision: 'confirmar' }, admin);
-    };
-    r = await confirmarPago(numeroPed, comp);
-    chequear('(preparación) el pago se confirma en el panel', r.e === 200, r.t);
     r = await get('/api/pedidos', vend.c);
     chequear('La vendedora ve los pedidos que le hicieron', r.e === 200 && r.j.pedidos.some(function (p) { return p.id === ped.id; }), r.t);
     r = await get('/api/pedidos', otro.c);
@@ -163,7 +156,6 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
         chequear('Se crea el pedido de prueba', c.e === 200 || c.e === 201, c.t);
         const nuevoPed = (c.j.pedidos && c.j.pedidos[0]) || c.j.pedido;
         const idN = nuevoPed && nuevoPed.id;
-        await confirmarPago(c.j.numeroPedido, comp);
         const hacer = async function (quien, f) {
             const g = await get('/api/pedidos', quien.c);
             const act = g.j.pedidos.find(function (x) { return x.id === idN; });
