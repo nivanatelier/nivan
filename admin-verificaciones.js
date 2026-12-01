@@ -57,14 +57,6 @@ async function cargar() {
     r.pendientes.forEach(function (p) { lista.appendChild(tarjeta(p)); });
 }
 
-// Caja con el código que tiene que verse en la selfie (en un papel junto a la cara). textoSin: qué decir si no hay código.
-function cajaCodigoSelfie(codigo, textoSin) {
-    const caja = document.createElement("div");
-    caja.style.cssText = "margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(255,200,0,.18);font-size:15px;flex:1 1 100%;";
-    caja.textContent = codigo ? "🔢 Código que tiene que verse en la selfie (en un papel junto a la cara): " + codigo : textoSin;
-    return caja;
-}
-
 function tarjeta(p) {
     const div = document.createElement("div"); div.className = "tarjeta";
     const info = document.createElement("div");
@@ -104,7 +96,9 @@ function tarjeta(p) {
     };
     acciones.append(ver, si, no);
     const titulo = document.createElement("strong"); titulo.textContent = p.nombre + " (" + p.idPublico + ")";
-    const codigo = cajaCodigoSelfie(p.codigo, "⚠️ Esta solicitud no tiene código de selfie (se envió con una versión vieja de la app).");
+    const codigo = document.createElement("div");
+    codigo.style.cssText = "margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(255,200,0,.18);font-size:15px;";
+    codigo.textContent = p.codigo ? "🔢 Código que tiene que verse en la selfie (en un papel junto a la cara): " + p.codigo : "⚠️ Esta solicitud no tiene código de selfie (se envió con una versión vieja de la app).";
     div.append(titulo, info, codigo, fotos, acciones);
     return div;
 }
@@ -260,7 +254,6 @@ async function cargarAprobadas() {
                 ver.disabled = false;
                 if (!f.ok) { alert(f.error || "No se pudieron cargar las fotos."); return; }
                 fotos.innerHTML = "";
-                fotos.appendChild(cajaCodigoSelfie(f.codigo, "⚠️ Esta identidad se aprobó sin código de selfie (antes de que existiera): no hay nada con qué comparar el papel."));
                 Object.keys(NOMBRES).forEach(function (k) {
                     const fig = document.createElement("figure"), img = document.createElement("img");
                     img.src = f.fotos[k]; img.alt = NOMBRES[k];

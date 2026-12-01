@@ -28,7 +28,6 @@ revisá este archivo: lo que declarás tiene que coincidir con lo que la app hac
 | | Dirección (*Address*) | Dirección, ciudad y código postal del pedido | Sí, al comprar | Funcionalidad (entregar el pedido al vendedor) |
 | | Número de teléfono (*Phone number*) | Teléfono del pedido | Sí, al comprar | Funcionalidad |
 | Información financiera (*Financial info*) | Historial de compras (*Purchase history*) | Pedidos: prendas, total, método elegido ("Tarjeta", "Mercado Pago"), estado | Sí, al comprar o vender | Funcionalidad |
-| | Historial de compras (*Purchase history*) — pagos | Pedidos y planes premium pagados por transferencia: monto, estado del pago y **foto del comprobante** que sube la persona (el pago se hace fuera de la app, en su banco) | Sí, para pagar un pedido o un plan premium | Funcionalidad; Prevención de fraude, seguridad y cumplimiento |
 | Fotos y videos (*Photos and videos*) | Fotos (*Photos*) y Videos (*Videos*) | Fotos/videos de publicaciones, foto de perfil, portafolio, **fotos del documento y selfie de verificación** | Verificación: sí para comprar/vender. El resto: opcional | Funcionalidad; Prevención de fraude, seguridad y cumplimiento |
 | Mensajes (*Messages*) | Otros mensajes en la app (*Other in-app messages*) | Chats y preguntas al vendedor | Opcional | Funcionalidad |
 | Actividad en la app (*App activity*) | Otro contenido generado por usuarios (*Other user-generated content*) | Reseñas, comentarios, publicaciones del feed, reportes | Opcional | Funcionalidad; Prevención de fraude, seguridad y cumplimiento |
@@ -46,7 +45,7 @@ Notas:
 | Dato | Por qué no |
 |---|---|
 | Ubicación (aproximada o precisa) | `geolocation` solo se usa para probar el permiso en Privacidad → Permisos; nunca se envía. La ciudad del pedido es una dirección que escribe la persona. |
-| Datos de tarjeta / información de pago | La app no procesa pagos con tarjeta: se paga por transferencia bancaria fuera de la app y solo se sube la foto del comprobante (declarada arriba). "Mercado Pago" todavía no está conectado. Marca, últimos 4 dígitos, titular y vencimiento de tarjetas guardadas quedan **solo en el celular** (no pasan por el servidor). Si se conecta una pasarela de pago, hay que revisar esta sección. |
+| Datos de tarjeta / información de pago | La app no cobra: "Mercado Pago" todavía no está conectado. Marca, últimos 4 dígitos, titular y vencimiento de tarjetas guardadas quedan **solo en el celular** (no pasan por el servidor). |
 | Medidas del cuerpo, salud y fitness | `nivanPerfilCorporal` y el modelo 3D quedan solo en el celular. |
 | Contactos, calendario, SMS, llamadas, archivos | No se leen. |
 | Audio | No se graba. La cámara se usa para la selfie y fotos; no hay micrófono. |
