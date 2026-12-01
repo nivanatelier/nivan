@@ -118,5 +118,15 @@ function guardarMiTiendaNivan() {
 
     mostrarToastNivan(creada ? "Tienda actualizada." : "¡Tienda creada!");
     actualizarBotonMisCuponesNivan();
+    actualizarPanelVenderNivan();
+
+    // Recién creada: la app sigue sola con el próximo paso (Mi tipo de trabajo, o Crear publicación si ya lo había elegido).
+    if (!creada) {
+        cerrarPantallaCompleta("pantallaMiTiendaNivan");
+        if (!tipoTrabajoElegidoNivan()) irATipoTrabajo();
+        else abrirCrearPublicacion();
+        return;
+    }
+
     renderizarMiTiendaNivan();
 }

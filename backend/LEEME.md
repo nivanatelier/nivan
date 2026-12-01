@@ -417,3 +417,13 @@ Código: `backend/devoluciones.js`, panel `admin-reclamos.html` y `js/02-pedidos
 - El código vale 60 minutos, va firmado y se usa **una sola vez**: una foto vieja o de otra persona no puede tenerlo. `POST /api/verificacion` responde 400 si falta, venció, fue modificado o ya se usó.
 - Quien revisa ve el código en cada solicitud del panel y confirma que sale en la foto; si no, rechaza con el motivo "En la selfie no se ve el código…".
 - Funciona en el registro y en "Estado de verificación". Si el registro tarda más de 60 minutos, las fotos no se envían y se piden de nuevo desde Privacidad y seguridad.
+
+## Panel de vendedor: pasos para empezar a vender
+Orden de los botones: **Mi tienda** (se llama **Crear tienda** hasta que se crea) → **Mi tipo de trabajo** → **Crear publicación nueva** → el resto.
+- Sin tienda, todos los botones menos el primero se ven grises. Con tienda, se desbloquea "Mi tipo de trabajo". Con el tipo de trabajo elegido, se desbloquea todo.
+- Al crear la tienda la app abre sola "Mi tipo de trabajo"; al elegirlo por primera vez abre sola "Crear publicación nueva".
+- Un botón gris no abre nada: solo avisa qué falta. Crear una publicación por otro camino (ej: el + del perfil) también manda al paso que falte.
+- Con tienda, el tipo de trabajo no se puede dejar vacío (si no, el panel quedaría bloqueado).
+- Está en `js/10-publicaciones.js` (`pasoPendienteVenderNivan`, `actualizarPanelVenderNivan`), `js/20-mi-tienda.js` y `index.html` (`#listaVenderNivan`, atributo `data-paso`).
+- Ya no existe el cartel "Todavía no cargaste tu tipo de trabajo" en el formulario de publicación.
+

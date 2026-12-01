@@ -134,6 +134,14 @@ function guardarTipoTrabajo() {
         return casilla.value;
     });
 
+    // Con tienda, el tipo de trabajo es obligatorio: sin él el Panel de Vendedor queda bloqueado.
+    if (!seleccionados.length && usuarioTieneTiendaNivan(usuarioActual.id)) {
+        alert("Elegí al menos un tipo de trabajo para seguir.");
+        return;
+    }
+
+    const eraPrimeraVez = !tipoTrabajoElegidoNivan();
+
     usuarioActual.tiposTrabajo = seleccionados;
     guardarJSONNivan("nivanSesion", usuarioActual);
 
@@ -155,6 +163,13 @@ function guardarTipoTrabajo() {
 
     // Guardamos y salimos de la pantalla.
     cerrarPantallaCompleta("pantallaTipoTrabajo");
+    actualizarPanelVenderNivan();
+
+    // Primera vez que elige su tipo de trabajo (y ya tiene tienda): se desbloquea todo y la app sigue con el paso 3.
+    if (eraPrimeraVez && pasoPendienteVenderNivan() === null) {
+        mostrarToastNivan("¡Listo! Ahora creá tu primera publicación.");
+        abrirCrearPublicacion();
+    }
 }
 
   // --- SONIDO --- //
@@ -280,7 +295,64 @@ function irAVender() {
 
     actualizarBotonMisCuponesNivan();
     actualizarBadgeGestionNivan();
+    actualizarPanelVenderNivan();
     abrirPantallaCompleta("pantallaVender");
+}
+
+// ==============================
+// PASOS PARA EMPEZAR A VENDER
+// ==============================
+// 1) Crear la tienda  →  2) Elegir el tipo de trabajo  →  3) Crear la primera publicación.
+// Hasta completar un paso, los botones de los pasos que siguen están grises en el Panel de Vendedor.
+
+function tipoTrabajoElegidoNivan() {
+    return !!(usuarioActual && Array.isArray(usuarioActual.tiposTrabajo) && usuarioActual.tiposTrabajo.length > 0);
+}
+
+// "tienda" = falta crear la tienda · "tipo" = falta elegir el tipo de trabajo · null = todo listo.
+function pasoPendienteVenderNivan() {
+    if (!usuarioActual || !usuarioTieneTiendaNivan(usuarioActual.id)) return "tienda";
+    if (!tipoTrabajoElegidoNivan()) return "tipo";
+    return null;
+}
+
+// Pone gris lo que todavía no se puede usar y le cambia el nombre a "Mi tienda" mientras no esté creada.
+function actualizarPanelVenderNivan() {
+    const panel = document.getElementById("listaVenderNivan");
+    if (!panel) return;
+    const paso = pasoPendienteVenderNivan();
+
+    const botonTienda = document.getElementById("botonPasoTiendaNivan");
+    if (botonTienda) botonTienda.textContent = paso === "tienda" ? "🏪 Crear tienda" : "🏪 Mi tienda";
+
+    panel.querySelectorAll("button[data-paso]").forEach(function(boton) {
+        const bloqueado = paso === "tienda" || (paso === "tipo" && boton.dataset.paso !== "tipo");
+        boton.classList.toggle("bloqueadoNivan", bloqueado);
+        boton.setAttribute("aria-disabled", bloqueado ? "true" : "false");
+    });
+}
+
+// Un botón gris no abre nada: solo avisa qué falta. Se engancha antes que el onclick de cada botón.
+document.addEventListener("click", function(evento) {
+    const boton = evento.target && evento.target.closest ? evento.target.closest("#listaVenderNivan button.bloqueadoNivan") : null;
+    if (!boton) return;
+    evento.preventDefault();
+    evento.stopPropagation();
+    mostrarToastNivan(pasoPendienteVenderNivan() === "tienda" ? "Primero creá tu tienda." : "Primero elegí tu tipo de trabajo.");
+}, true);
+
+// Para quien llega a crear una publicación por otro camino (ej: el + del perfil): si falta un paso, lo lleva ahí.
+function frenarPorPasoPendienteVenderNivan() {
+    const paso = pasoPendienteVenderNivan();
+    if (!paso) return false;
+    if (paso === "tienda") {
+        mostrarToastNivan("Primero creá tu tienda.");
+        abrirMiTiendaNivan();
+    } else {
+        mostrarToastNivan("Primero elegí tu tipo de trabajo.");
+        irATipoTrabajo();
+    }
+    return true;
 }
 
 // Tiene tienda quien ya publicó algo o quien la creó desde Panel de Vendedor → Mi tienda.
@@ -458,6 +530,8 @@ function abrirCrearPublicacion() {
         abrirCuenta();
         return;
     }
+
+    if (frenarPorPasoPendienteVenderNivan()) return;
 
     prepararFormularioPublicacion();
     abrirPantallaCompleta("pantallaCrearPublicacion");
@@ -838,8 +912,10 @@ function renderizarTallesPublicacion() {
     } else if (ambosTipos) {
         aviso.textContent = "Sos diseñador/a y revendedor/a. Elegí primero si esta prenda es reventa o la fabricás vos.";
     } else {
-        aviso.textContent = "Todavía no cargaste tu tipo de trabajo. Por ahora podés elegir talles estándar y, si querés, ofrecer a medida.";
+        // Tipo de trabajo sin reventa ni diseño propio (modista, sastre, etc.): talles estándar y "a medida" opcional, sin cartel.
+        aviso.textContent = "";
     }
+    aviso.style.display = aviso.textContent ? "" : "none";
 
     tallesEstandar.forEach(function(talle) {
         html += `

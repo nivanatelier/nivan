@@ -15,6 +15,7 @@ const seg = require('./seguridad');
 const pagosTemp = require('./pagos-temporal');   // PAGOS-TEMPORAL
 const premiumPagos = require('./premium-pagos');   // PAGOS-TEMPORAL: cobro de planes premium
 const envios = require('./envios');               // ENVÍOS: costo del envío (Argentina) y quién lo paga
+const devoluciones = require('./devoluciones');   // DEVOLUCIONES: 48 horas para que el vendedor resuelva y paso a NIVAN
 const stock = require('./stock');                 // STOCK: se descuenta al comprar y se devuelve si el pedido se cancela
 const push = require('./push');
 
@@ -851,7 +852,7 @@ async function historialDevolucionesDe(u) {
     const hace90 = Date.now() - 90 * 86400000;
     const resumen = {
         compras: filas.length, reclamos: reclamos.length,
-        aprobados: cuenta(['aprobado', 'completado']), rechazados: cuenta(['rechazado']), pendientes: cuenta(['solicitado']),
+        aprobados: cuenta(['aprobado', 'completado']), rechazados: cuenta(['rechazado']), cancelados: cuenta(['cancelado']), pendientes: cuenta(['solicitado', 'escalado']),   // DEVOLUCIONES: lo escalado todavía espera a NIVAN
         ultimos90dias: reclamos.filter(function (x) { return (x.fechaReclamo || x.fechaPedido) >= hace90; }).length,
         porcentaje: filas.length ? Math.round(reclamos.length * 100 / filas.length) : 0
     };
@@ -1652,11 +1653,19 @@ function validarCambioPedido(prev, nuevo, u) {
             const finReclamo = prev.pagoTemporal && Number(prev.pagoTemporal.liberarEl) > 0 ? Number(prev.pagoTemporal.liberarEl) : desde + DIAS_RECLAMO * 86400000;
             if (Date.now() > finReclamo) return 'Pasó el mes en que se puede reclamar: ya no se puede pedir una devolución ni un reembolso.';
             if (txt(r1.comentario, 400).length !== String(r1.comentario || '').length) return 'El comentario es demasiado largo.';
-        } else {     // el vendedor responde
-            const SIG = { solicitado: ['aprobado', 'rechazado'], aprobado: ['completado'] };
-            if (!soyVendedor || !r1 || typeof r1 !== 'object' || (SIG[r0.estado] || []).indexOf(r1.estado) < 0) return 'Solo el vendedor puede responder el reclamo.';
+        } else {     // el vendedor responde, o el comprador cancela su devolución
+            // DEVOLUCIONES: el vendedor acepta o rechaza mientras esté "solicitado" (si rechaza, pasa a NIVAN) y marca el reembolso cuando está "aprobado".
+            // El comprador puede cancelar mientras el reclamo siga abierto. Lo que está "escalado" lo resuelve NIVAN, no el vendedor.
+            const SIG_VENDEDOR = { solicitado: ['aprobado', 'rechazado'], aprobado: ['completado'] };
+            const SIG_COMPRADOR = { solicitado: ['cancelado'], aprobado: ['cancelado'], escalado: ['cancelado'] };
+            if (!r1 || typeof r1 !== 'object') return 'Reclamo inválido.';
+            const permitido = soyVendedor ? SIG_VENDEDOR : SIG_COMPRADOR;
+            if ((permitido[r0.estado] || []).indexOf(r1.estado) < 0) {
+                if (r0.estado === 'escalado' && soyVendedor) return 'Este reclamo ya lo está revisando NIVAN.';
+                return soyVendedor ? 'Solo el vendedor puede responder el reclamo.' : (r1.estado === 'cancelado' ? 'Ese reclamo ya no se puede cancelar.' : 'No se puede cambiar el reclamo.');
+            }
             const ks = new Set(Object.keys(r0).concat(Object.keys(r1)));
-            for (const k of ks) { if (k !== 'estado' && k !== 'respuesta' && k !== 'historial' && !iguales(r0[k], r1[k])) return 'No se puede cambiar el reclamo.'; }
+            for (const k of ks) { if (k !== 'estado' && k !== 'respuesta' && k !== 'historial' && devoluciones.CLAVES_SERVIDOR.indexOf(k) < 0 && !iguales(r0[k], r1[k])) return 'No se puede cambiar el reclamo.'; }
             if (String(r1.respuesta || '').length > 200) return 'La respuesta es demasiado larga.';
         }
     }
@@ -1680,12 +1689,16 @@ RUTAS['POST /api/pedidos/actualizar'] = async function (req, res) {
     const id = String(nuevo && nuevo.id != null ? nuevo.id : '').slice(0, 60);
     const previa = id ? await db.pedidoPorId(id) : null;
     if (!previa) return error(res, 404, 'Ese pedido no existe. Los pedidos solo se crean al comprar.');
+    await devoluciones.escalarSiVencido(previa, Date.now());   // DEVOLUCIONES: si el vendedor se pasó del plazo, el reclamo ya es de NIVAN
     const motivo = validarCambioPedido(previa.datos, nuevo, u);
     if (motivo) return error(res, 403, motivo);
     const estadoAntes = previa.datos.estado;
+    const datosPrevios = previa.datos;
     previa.datos = pagosTemp.conservar(previa.datos, JSON.parse(JSON.stringify(nuevo)));   // PAGOS-TEMPORAL
+    const hechosReclamo = await devoluciones.normalizar(datosPrevios, previa.datos, Date.now());   // DEVOLUCIONES: fechas del plazo y paso a NIVAN
     previa.actualizado = Date.now();
     await db.guardarPedido(previa);
+    await devoluciones.despuesDeGuardar(previa, hechosReclamo);   // DEVOLUCIONES: avisos de lo que pasó
     if (estadoAntes !== 'cancelado' && previa.datos.estado === 'cancelado') await stock.devolverDePedido(db, previa.datos);   // STOCK: el pedido se canceló, las unidades vuelven
     responder(res, 200, { ok: true, pedido: pagosTemp.vista(previa, u.id) });   // PAGOS-TEMPORAL
 };
@@ -2716,6 +2729,7 @@ servidor.requestTimeout = 30000;
 
 // PAGOS-TEMPORAL
 pagosTemp.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno, cabeceras: CABECERAS_SEGURIDAD, adminEmails: ADMINS });
+devoluciones.iniciar({ RUTAS: RUTAS, db: db, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, adminEmails: ADMINS });   // DEVOLUCIONES
 premiumPagos.iniciar({ RUTAS: RUTAS, db: db, seg: seg, usuarioDeSesion: usuarioDeSesion, soloAdmin: soloAdmin, leerJSON: leerJSON, error: error, responder: responder, avisarPush: avisarPush, marcaAviso: marcaAviso, almacenLleno: almacenLleno, cabeceras: CABECERAS_SEGURIDAD, adminEmails: ADMINS }, pagosTemp);   // PAGOS-TEMPORAL: cobro de planes premium
 
 // Se espera a que la base esté lista (en Postgres crea las tablas la primera vez) antes de abrir el puerto.

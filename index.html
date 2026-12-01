@@ -1365,18 +1365,20 @@
         <p>Elegí qué querés hacer.</p>
     </div>
 
-    <div class="listaVender">
-        <button type="button" onclick="abrirMiTiendaNivan()">🏪 Mi tienda</button>
-        <button type="button" onclick="abrirCrearPublicacion()">🧾 Crear publicación nueva</button>
-        <button type="button" onclick="irAMisPublicaciones()">📋 Mis publicaciones</button>
-        <button type="button" onclick="abrirGestionPedidosNivan()">📦 Gestión <span class="badgeGestionNivan" id="badgeGestionNivan" hidden></span></button>
-        <button type="button" onclick="abrirMisVentas()">📦 Mis ventas</button>
-        <button type="button" onclick="abrirEstadisticasVentaNivan()">📊 Estadísticas de venta</button>
-        <button type="button" onclick="irATipoTrabajo()">🧵 Mi tipo de trabajo</button>
-        <button type="button" onclick="abrirPanelVacantesNivan()">👥 Vacantes disponibles de mi negocio</button>
-        <button type="button" id="botonHerramientasPremiumNivan" class="metalOroNivan" style="display:none;" onclick="abrirHerramientasPremiumNivan()">⭐ Herramientas premium</button>
-        <button type="button" id="botonMisCuponesVenderNivan" style="display:none;" onclick="abrirMisCuponesNivan()">🎟️ Mis cupones</button>
-                <button type="button" onclick="abrirHerramientasAvanzadasNivan()">Herramientas avanzadas <span class="patPildoraBeta">BETA</span></button>
+    <!-- Pasos para empezar a vender: 1) Mi tienda (se llama "Crear tienda" hasta que la creás) · 2) Mi tipo de trabajo · 3) Crear publicación nueva.
+         Mientras falte un paso, los botones de los pasos siguientes se ven grises y no abren nada (data-paso, ver actualizarPanelVenderNivan). -->
+    <div class="listaVender" id="listaVenderNivan">
+        <button type="button" id="botonPasoTiendaNivan" onclick="abrirMiTiendaNivan()">🏪 Mi tienda</button>
+        <button type="button" data-paso="tipo" onclick="irATipoTrabajo()">🧵 Mi tipo de trabajo</button>
+        <button type="button" data-paso="todo" onclick="abrirCrearPublicacion()">🧾 Crear publicación nueva</button>
+        <button type="button" data-paso="todo" onclick="irAMisPublicaciones()">📋 Mis publicaciones</button>
+        <button type="button" data-paso="todo" onclick="abrirGestionPedidosNivan()">📦 Gestión <span class="badgeGestionNivan" id="badgeGestionNivan" hidden></span></button>
+        <button type="button" data-paso="todo" onclick="abrirMisVentas()">📦 Mis ventas</button>
+        <button type="button" data-paso="todo" onclick="abrirEstadisticasVentaNivan()">📊 Estadísticas de venta</button>
+        <button type="button" data-paso="todo" onclick="abrirPanelVacantesNivan()">👥 Vacantes disponibles de mi negocio</button>
+        <button type="button" data-paso="todo" id="botonHerramientasPremiumNivan" class="metalOroNivan" style="display:none;" onclick="abrirHerramientasPremiumNivan()">⭐ Herramientas premium</button>
+        <button type="button" data-paso="todo" id="botonMisCuponesVenderNivan" style="display:none;" onclick="abrirMisCuponesNivan()">🎟️ Mis cupones</button>
+        <button type="button" data-paso="todo" onclick="abrirHerramientasAvanzadasNivan()">Herramientas avanzadas <span class="patPildoraBeta">BETA</span></button>
     </div>
 
 </div>

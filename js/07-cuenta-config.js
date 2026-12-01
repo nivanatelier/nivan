@@ -477,10 +477,10 @@ function abrirTerminosRegistroNivan() {
     ov = document.createElement("div");
     ov.id = "overlayTerminosRegistroNivan";
     ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;";
-    ov.innerHTML = `<div style="background:var(--fondo,#fff);color:var(--texto,#111);max-width:640px;width:100%;max-height:88vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;">
+    ov.innerHTML = `<div style="background:#161616;color:#e6e6ea;border:1px solid rgba(255,255,255,.15);max-width:640px;width:100%;max-height:88vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;">
         <div style="padding:14px 16px;font-weight:700;border-bottom:1px solid rgba(128,128,128,.3);">📄 Términos y condiciones</div>
         <div class="textoLegalNivan" style="padding:14px 16px;overflow:auto;flex:1;">${typeof htmlLegalNivan === "function" ? htmlLegalNivan("terminos") : ""}</div>
-        <div style="padding:12px 16px;border-top:1px solid rgba(128,128,128,.3);"><button type="button" class="botonCuenta" id="botonCerrarTerminosRegistroNivan">Cerrar</button></div>
+        <div style="padding:12px 16px;border-top:1px solid rgba(128,128,128,.3);"><button type="button" class="botonCuenta" id="botonCerrarTerminosRegistroNivan" style="background:#fff;color:#000;">Cerrar</button></div>
     </div>`;
     document.body.appendChild(ov);
     document.getElementById("botonCerrarTerminosRegistroNivan").onclick = function() { ov.remove(); };
