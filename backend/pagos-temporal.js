@@ -292,6 +292,48 @@ async function avisar(para, de, datos) {
     await ctx.db.guardarNotificacion({ para: para, id: id, de: de, dedupe: null, datos: Object.assign(base, datos), recibida: ctx.marcaAviso() });
     ctx.avisarPush(para, datos.titulo, datos.texto, (datos.tipo || 'pago') + ':' + (datos.pedidoId || ''));
 }
+// AVISOS DE COMPRA: apenas se crea un pedido le llega un aviso (con el puntito rojo y el push al celular) a cada vendedor
+// y a la administración, para no tener que entrar a mirar. Nunca hace fallar la compra.
+async function avisarPedidoNuevo(filas) {
+    try {
+        if (!ctx || !filas || !filas.length) return;
+        const d0 = filas[0].datos, pais = d0.pais, numero = d0.numeroPedido || filas[0].id;
+        const conPago = !!d0[CAMPO];
+        for (const f of filas) {
+            if (!f.vendedorId) continue;
+            const prendas = (f.datos.items || []).reduce(function (a, it) { return a + (Number(it.cantidad) || 1); }, 0);
+            await avisar(f.vendedorId, f.compradorId, {
+                tipo: 'ventaEstado', icono: '🛍️', ambito: 'tienda', cuenta: 'tienda', pais: pais, pedidoId: f.id,
+                titulo: '¡Te hicieron un pedido!',
+                texto: 'Pedido ' + f.id + ': ' + prendas + (prendas === 1 ? ' prenda' : ' prendas') + '.' + (conPago ? ' Estamos esperando el pago del comprador: apenas NIVAN lo confirme te avisamos para que lo prepares.' : ' Entrá a Mis ventas para prepararlo.')
+            });
+        }
+        if (!conPago) return;
+        const total = filas.reduce(function (a, f) { return a + (Number(f.datos.total) || 0); }, 0);
+        for (const a of await idsAdmins()) {
+            await avisar(a, a, {
+                tipo: 'pagoNuevo', icono: '🛒', ambito: 'personal', cuenta: 'personal', pais: pais,
+                titulo: 'Nueva compra en NIVAN',
+                texto: 'Pedido ' + numero + ' de ' + (d0.compradorNombre || 'un comprador') + ' por ' + montoTxt(pais, total) + '. Esperando el comprobante de pago.'
+            });
+        }
+    } catch (e) { console.error('[pagos-temporal] aviso de pedido nuevo:', e && e.message); }
+}
+// Cuando el comprador sube el comprobante: es el momento de verificar el pago.
+async function avisarComprobante(grupo, comprador) {
+    try {
+        if (!grupo || !grupo.length) return;
+        const d0 = grupo[0].datos, pais = d0.pais, numero = d0.numeroPedido || grupo[0].id;
+        const total = d0[CAMPO] && d0[CAMPO].totalGrupo != null ? d0[CAMPO].totalGrupo : grupo.reduce(function (a, f) { return a + (Number(f.datos.total) || 0); }, 0);
+        for (const a of await idsAdmins()) {
+            await avisar(a, a, {
+                tipo: 'pagoVerificar', icono: '🧾', ambito: 'personal', cuenta: 'personal', pais: pais,
+                titulo: 'Comprobante para verificar',
+                texto: (comprador && comprador.nombre ? comprador.nombre : 'Un comprador') + ' subió el comprobante del pedido ' + numero + ' por ' + montoTxt(pais, total) + '. Verificá el pago en el panel.'
+            });
+        }
+    } catch (e) { console.error('[pagos-temporal] aviso de comprobante:', e && e.message); }
+}
 async function leerLista(clave) {
     const filas = await ctx.db.conjuntoLeer(COL);
     return filas.filter(function (f) { return f.clave === clave; }).map(function (f) { return f.valor; });
@@ -367,6 +409,7 @@ function iniciar(contexto) {
         });
         await guardarTodos(grupo);
         await db.conjuntoAgregar(COL, 'cola', numero);
+        await avisarComprobante(grupo, { nombre: grupo[0].datos.compradorNombre });
         console.log('[pagos-temporal] comprobante de ' + u.email + ' para ' + numero);
         responder(res, 200, { ok: true, pedidos: grupo.map(function (f) { return vista(f, u.id); }) });
     };
@@ -383,6 +426,12 @@ function iniciar(contexto) {
         const pt = f.datos[CAMPO];
         if (pt.estado !== 'confirmado') return error(res, 409, 'Todavía no confirmamos el pago de esta venta.');
         if (pt.liberado || pt.devuelto) return error(res, 409, 'Esta venta ya está cerrada.');
+        if (typeof b.cuenta === 'string' && !b.cuenta.trim()) {          // cuenta vacía = el vendedor la borró
+            const sinCobro = Object.assign({}, pt); delete sinCobro.cobro;
+            f.datos[CAMPO] = sinCobro;
+            await guardarTodos([f]);
+            return responder(res, 200, { ok: true, pedido: vista(f, u.id) });
+        }
         const cuenta = limpiarCuenta(b.cuenta, f.pais);
         if (!cuenta) return error(res, 400, paisDe(f.pais) === 'UY'
             ? 'Ingresá tu alias o tu número de cuenta (podés agregar el banco). Usá solo letras, números, puntos y guiones.'
@@ -462,8 +511,8 @@ function iniciar(contexto) {
             await avisar(f.vendedorId, quien, {
                 tipo: 'venta', icono: '💰', ambito: 'tienda', titulo: '¡Venta confirmada! Pasanos tu ' + nombreCuenta(f.pais),
                 texto: 'Ya cobramos el pedido ' + f.id + '. Entrá a Mis ventas y cargá tu ' + nombreCuenta(f.pais) + ': por seguridad el dinero se te libera el ' + fechaCorta(liberarEl, f.pais) + ' y te lo transferimos a esa cuenta. Hasta esa fecha el comprador puede pedir devoluciones y reembolsos; pasada la fecha ya no puede reclamar.' +
-                    (f.datos.envioTipo && f.datos.envioCosto > 0 ? (f.datos.envioTipo === 'correo' ? ' Enviá el pedido por Correo Uruguayo: pagá el envío vos y te devolvemos ' + montoTxt(f.pais, f.datos.envioCosto) + ' junto con el pago. Si lo mandás con otra empresa y te cobra más, la diferencia la ponés vos.' : ' El comprador eligió envío ' + (f.datos.envioTipo === 'domicilio' ? 'a domicilio' : 'a sucursal') + ': pagá el envío vos y te devolvemos ' + montoTxt(f.pais, f.datos.envioCosto) + ' (aproximado) junto con el pago.')
-                        : f.datos.envioTipo && f.datos.envioGratis ? ' El pedido llegó al envío gratis y ' + (f.datos.envioTipo === 'correo' ? 'va por Correo Uruguayo' : 'el comprador eligió envío ' + (f.datos.envioTipo === 'domicilio' ? 'a domicilio' : 'a sucursal')) + ': el envío lo pagás vos (aprox. ' + montoTxt(f.pais, f.datos.envioAprox) + ') y NIVAN no te lo devuelve, como aceptaste al crear tu tienda.' : ''),
+                    (f.datos.envioTipo && f.datos.envioCosto > 0 ? (f.datos.envioTipo === 'correo' ? ' Enviá el pedido por Correo Uruguayo. Cuando se libere tu pago, NIVAN te devuelve lo que gastaste en el envío (' + montoTxt(f.pais, f.datos.envioCosto) + ').' : ' El comprador eligió envío ' + (f.datos.envioTipo === 'domicilio' ? 'a domicilio' : 'a sucursal') + '. Despachalo con la empresa que prefieras: cuando se libere tu pago, NIVAN te suma ' + montoTxt(f.pais, f.datos.envioCosto) + ' (aproximado) por el envío.')
+                        : f.datos.envioTipo && f.datos.envioGratis ? ' Este pedido tiene envío gratis y corre por tu cuenta.' : ''),
                 pedidoId: f.id
             });
         }
@@ -491,7 +540,7 @@ function iniciar(contexto) {
         await db.conjuntoQuitar(COL, 'porLiberar', f.id);
         if (accion === 'liberado' && f.vendedorId) {
             const dg = desglose(f.datos);
-            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos ' + montoTxt(f.pais, dg.neto) + ' por el pedido ' + f.id + '. Productos ' + montoTxt(f.pais, dg.productos) + ' menos ' + montoTxt(f.pais, dg.comision) + ' de comisión de NIVAN (' + COMISION_PORCENTAJE + '%), que es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.' + (dg.envio > 0 ? ' Además te devolvemos ' + montoTxt(f.pais, dg.envio) + ' por el envío que pagaste (si te salió más barato, la diferencia es tuya).' : ''), pedidoId: f.id });
+            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos ' + montoTxt(f.pais, dg.neto) + ' por el pedido ' + f.id + '. Productos ' + montoTxt(f.pais, dg.productos) + ' menos ' + montoTxt(f.pais, dg.comision) + ' de comisión de NIVAN (' + COMISION_PORCENTAJE + '%), que es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.' + (dg.envio > 0 ? ' Además te devolvemos ' + montoTxt(f.pais, dg.envio) + ' por el envío que pagaste.' : ''), pedidoId: f.id });
         } else if (accion === 'devuelto') {
             await avisar(f.compradorId, f.compradorId, { tipo: 'pedidoEstado', icono: '↩️', ambito: 'personal', titulo: 'Te devolvimos el dinero', texto: 'Te devolvimos el pago del pedido ' + f.id + '.', pedidoId: f.id });
         }
@@ -500,4 +549,4 @@ function iniciar(contexto) {
     };
 }
 
-module.exports = { datosPais: datosPais, activoPais: activoPais, vencerImpagos: vencerImpagos, avisarPagosListos: avisarPagosListos, HORAS_VENCIMIENTO: HORAS_VENCIMIENTO, iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };
+module.exports = { datosPais: datosPais, activoPais: activoPais, vencerImpagos: vencerImpagos, avisarPagosListos: avisarPagosListos, HORAS_VENCIMIENTO: HORAS_VENCIMIENTO, iniciar: iniciar, manejarMedio: manejarMedio, activo: activo, preparar: preparar, avisarPedidoNuevo: avisarPedidoNuevo, vista: vista, bloqueoVendedor: bloqueoVendedor, conservar: conservar, CAMPO: CAMPO_PAGO };

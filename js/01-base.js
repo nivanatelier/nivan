@@ -125,10 +125,36 @@
         return ofreceAMedida && !actuaComoRevendedorEnPublicacion(producto);
     }
 
-    function obtenerEtiquetaVendedorHTML(producto) {
+    // ==============================
+    // INSIGNIA OFICIAL DE NIVAN
+    // ==============================
+    // Tilde azul y negro que brilla y se mueve. Solo la tiene la cuenta oficial.
+    // El servidor marca "insignia" en los perfiles públicos; el correo sirve para la cuenta propia.
+    const EMAILS_INSIGNIA_NIVAN = ["nivanatelier@gmail.com"];
+
+    function usuarioTieneInsigniaNivan(usuario) {
+        if (!usuario) return false;
+        if (usuario.insignia === true) return true;
+        return EMAILS_INSIGNIA_NIVAN.indexOf(String(usuario.email || "").toLowerCase()) >= 0;
+    }
+
+    function insigniaNivanHTML(usuario) {
+        if (!usuarioTieneInsigniaNivan(usuario)) return "";
+        return `<span class="insigniaNivan" role="img" aria-label="Cuenta oficial verificada de NIVAN" title="Cuenta oficial verificada de NIVAN"><i class="insigniaNivanForma"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.6 3.6 7.4-7.7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></i></span>`;
+    }
+
+    function insigniaVendedorProductoHTML(producto) {
+        if (!producto || !producto.vendedorId) return "";
+        const dueno = obtenerUsuariosNivan().find(function(u) { return u && u.id === producto.vendedorId; });
+        return insigniaNivanHTML(dueno);
+    }
+
+    // opciones.sinAMedida: en el detalle de la publicación no se muestra la etiqueta "A medida"
+    // (ese dato ya está en la elección de talle).
+    function obtenerEtiquetaVendedorHTML(producto, opciones) {
         const etiquetas = [];
 
-        if (productoTieneAMedida(producto)) {
+        if (productoTieneAMedida(producto) && !(opciones && opciones.sinAMedida)) {
             etiquetas.push(etiquetasVendedor.aMedida);
         }
 
@@ -273,7 +299,7 @@
                     </p>
 
                     <p class="vendedor vendedorClickeable" onclick="event.stopPropagation(); abrirPerfilVendedorDesdeProducto(${producto.id})">
-                        Vendido por ${obtenerNombreVendedorProducto(producto)}
+                        Vendido por ${obtenerNombreVendedorProducto(producto)}${insigniaVendedorProductoHTML(producto)}
                     </p>
 
                     ${obtenerEtiquetaVendedorHTML(producto)}

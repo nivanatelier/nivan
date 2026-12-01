@@ -495,7 +495,7 @@ function renderizarFeedPersonalNivan() {
                 return `<div class="filaPersonaFeedNivan" onclick="abrirPerfilPersonalNivan('${escaparHTMLNivan(u.id)}', true)">
                     ${foto}
                     <div>
-                        <p class="nombrePerfilLateral">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}</p>
+                        <p class="nombrePerfilLateral">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${insigniaNivanHTML(u)}</p>
                         <p class="subTextoPerfilLateral">ID: ${escaparHTMLNivan(u.idPublico || "—")}</p>
                     </div>
                 </div>`;
@@ -604,7 +604,7 @@ function htmlPublicacionesPersonalesNivan(entradas, opciones) {
         const idVisible = u.idPublico ? `<span class="idTarjetaPostNivan">@${escaparHTMLNivan(u.idPublico)}</span>` : "";
         const foto = e.item.src ? `<img class="fotoTarjetaPostNivan" src="${escaparHTMLNivan(e.item.src)}" alt="Publicación">` : "";
         return `<div class="tarjetaPostTextoNivan"${onclickDe(e)}>
-            <div class="autorTarjetaPostNivan">${avatar}<div class="nombreTarjetaPostNivan">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${idVisible}</div></div>
+            <div class="autorTarjetaPostNivan">${avatar}<div class="nombreTarjetaPostNivan">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${insigniaNivanHTML(u)}${idVisible}</div></div>
             <p class="textoTarjetaPostNivan">${textoConEtiquetasNivan(e.item.texto || "")}</p>
             ${foto}
             ${typeof htmlEditadoNivan === "function" ? htmlEditadoNivan(e.item) : ""}
@@ -635,7 +635,7 @@ function abrirPostFeedNivan(idUsuario, indice) {
 
     document.getElementById("autorPostFeedNivan").innerHTML =
         (u.foto ? `<img src="${escaparHTMLNivan(u.foto)}" alt="">` : `<div class="avatarVacioFeedNivan" style="width:34px;height:34px;">👤</div>`) +
-        `<span>${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}</span>`;
+        `<span>${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${insigniaNivanHTML(u)}</span>`;
 
     document.getElementById("mediaPosteoFeedNivan").innerHTML = !item.src ? ""
         : item.tipo === "video"
@@ -1125,11 +1125,11 @@ function renderizarTablaMedidasDetalle(producto) {
             const m = tablaMedidas[talle] || {};
             return `
                 <tr>
-                    <td>${talle}</td>
-                    <td>${m.busto || "-"}</td>
-                    <td>${m.cintura || "-"}</td>
-                    <td>${m.cadera || "-"}</td>
-                    <td>${m.largo || "-"}</td>
+                    <td>${escaparHTMLNivan(talle)}</td>
+                    <td>${escaparHTMLNivan(m.busto || "-")}</td>
+                    <td>${escaparHTMLNivan(m.cintura || "-")}</td>
+                    <td>${escaparHTMLNivan(m.cadera || "-")}</td>
+                    <td>${escaparHTMLNivan(m.largo || "-")}</td>
                 </tr>
             `;
         }).join("");
@@ -1408,9 +1408,9 @@ function abrirProducto(id) {
 
                 <div class="detalleTienda">
                     <strong class="vendedorClickeable" onclick="abrirPerfilVendedorDesdeProducto(${producto.id})">
-                        Vendido por ${obtenerNombreVendedorProducto(producto)}
+                        Vendido por ${obtenerNombreVendedorProducto(producto)}${insigniaVendedorProductoHTML(producto)}
                     </strong>
-                    ${obtenerEtiquetaVendedorHTML(producto)}
+                    ${obtenerEtiquetaVendedorHTML(producto, { sinAMedida: true })}
                     ${producto.reputacion ? `<p>${producto.reputacion}</p>` : ""}
                     ${producto.ventas ? `<p>${producto.ventas}</p>` : ""}
                 </div>
@@ -1443,13 +1443,11 @@ function abrirProducto(id) {
                                     class="talleBtn ${indice === 0 ? "activo" : ""}"
                                     onclick="seleccionarTalle(this, ${producto.id})"
                                 >
-                                    ${talle}
+                                    ${escaparHTMLNivan(talle)}
                                 </button>
                             `;
                         }).join("")}
                     </div>
-                    ${talles.some(function(t) { return String(t).trim().toLowerCase() === "a medida"; })
-                        ? `<p class="avisoAMedidaNoDevolucionNivan">✂️ Las prendas <b>a medida</b> se confeccionan especialmente para vos y <b>no tienen devolución</b>. Revisá bien tus medidas antes de comprar.</p>` : ""}
                 </div>
 
                 <button type="button"
@@ -1469,15 +1467,16 @@ function abrirProducto(id) {
                 </button>
 
                 <button type="button"
+                    class="botonSecundarioDetalleNivan"
                     onclick="compartirProducto(${producto.id})"
-                    style="margin-top:10px; background:transparent; border:1px solid #fff; color:#fff;"
                 >
-                    ↗ Compartir
+                    <svg class="iconoCompartirNivan" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4"/></svg>
+                    Compartir
                 </button>
 
                 <button type="button"
+                    class="botonSecundarioDetalleNivan"
                     onclick="abrirPreguntaVendedor(${producto.id})"
-                    style="margin-top:10px; background:transparent; border:1px solid #fff; color:#fff;"
                 >
                     ❓ Preguntarle al vendedor
                 </button>
@@ -1530,6 +1529,7 @@ function abrirProducto(id) {
 
     modal.classList.add("abierto");
     contenido.dataset.productoId = producto.id;
+    if (typeof actualizarEstadoAMedidaDetalleNivan === "function") actualizarEstadoAMedidaDetalleNivan(producto.id);
     document.body.style.overflow = "hidden";
 
     actualizarPrecioSegunCantidadDetalle(producto.id);

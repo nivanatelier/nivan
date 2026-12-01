@@ -695,7 +695,8 @@ function editarPublicacion(id) {
     renderizarPreviewMediosPublicacion();
 
     const talles = Array.isArray(producto.talles) ? producto.talles : [];
-    document.querySelectorAll('#listaTallesPublicacion input').forEach(function(casilla) {
+    talles.forEach(function(talle) { agregarTallePropioPublicacion(talle); });
+    document.querySelectorAll('#listaTallesPublicacion input[type="checkbox"]').forEach(function(casilla) {
         if (talles.includes(casilla.value)) {
             casilla.checked = true;
         }
@@ -705,7 +706,7 @@ function editarPublicacion(id) {
 
     const tablaMedidas = producto.tablaMedidas || {};
     Object.keys(tablaMedidas).forEach(function(talle) {
-        const idSeguro = talle.replace(/\s+/g, "_");
+        const idSeguro = idTallePublicacion(talle);
         const m = tablaMedidas[talle] || {};
 
         const bustoEl = document.getElementById("busto_" + idSeguro);
@@ -850,7 +851,7 @@ function actuaComoRevendedorEnPublicacion(producto) {
 // - Solo diseñador, o ambos tipos + "la fabrico yo": "A medida" obligatorio.
 // - Solo revendedor, o ambos tipos + "es reventa": no se ofrece "a medida".
 // - Ninguno de los dos tipos, o ambos tipos sin elegir todavía: opcional.
-function renderizarTallesPublicacion() {
+function renderizarTallesPublicacion(conservarPropios) {
     const tiposTrabajo = calcularTiposTrabajoPublicacion();
     const esDisenador = tiposTrabajo.esDisenador;
     const esRevendedor = tiposTrabajo.esRevendedor;
@@ -860,9 +861,10 @@ function renderizarTallesPublicacion() {
         ? document.getElementById("origenPrendaPublicacion").value
         : "";
 
-    const tallesEstandar = ["XS", "S", "M", "L", "XL", "XXL"];
-
     const contenedor = document.getElementById("listaTallesPublicacion");
+    // Los talles que escribió la vendedora con el "+" se conservan solo cuando se vuelve a armar por un cambio en este mismo formulario.
+    const propios = conservarPropios ? tallesPropiosActualesPublicacion() : [];
+    let htmlAMedida = "";
     const aviso = document.getElementById("avisoTipoTrabajoPublicacion");
     const campoOrigen = document.getElementById("campoOrigenPrendaPublicacion");
 
@@ -898,8 +900,8 @@ function renderizarTallesPublicacion() {
     if (modoEfectivo === "disenador") {
         aviso.textContent = ambosTipos
             ? "Dijiste que la fabricás vos: la opción “A medida” va sí o sí en esta publicación."
-            : "Como diseñador/a, la opción “A medida” va sí o sí en tu publicación. También podés sumar talles estándar si querés.";
-        html += `
+            : "Como diseñador/a, la opción “A medida” va sí o sí en tu publicación. También podés sumar tus propios talles con el “+”.";
+        htmlAMedida = `
             <label class="talleCheckPublicacion fijo">
                 <input type="checkbox" value="A medida" checked disabled onchange="actualizarTablaMedidasPublicacion()">
                 A medida (obligatorio)
@@ -908,28 +910,31 @@ function renderizarTallesPublicacion() {
     } else if (modoEfectivo === "revendedor") {
         aviso.textContent = ambosTipos
             ? "Dijiste que es reventa: no se habilita la opción a medida para esta publicación."
-            : "Como revendedor/a, solo podés ofrecer talles estándar: no se habilita la opción a medida.";
+            : "Como revendedor/a, solo podés ofrecer tus talles (con el “+”): no se habilita la opción a medida.";
     } else if (ambosTipos) {
         aviso.textContent = "Sos diseñador/a y revendedor/a. Elegí primero si esta prenda es reventa o la fabricás vos.";
     } else {
-        // Tipo de trabajo sin reventa ni diseño propio (modista, sastre, etc.): talles estándar y "a medida" opcional, sin cartel.
+        // Tipo de trabajo sin reventa ni diseño propio (modista, sastre, etc.): sus talles y "a medida" opcional, sin cartel.
         aviso.textContent = "";
     }
     aviso.style.display = aviso.textContent ? "" : "none";
 
-    tallesEstandar.forEach(function(talle) {
-        html += `
-            <label class="talleCheckPublicacion">
-                <input type="checkbox" value="${talle}" name="tallePublicacion" onchange="actualizarTablaMedidasPublicacion()">
-                ${talle}
-            </label>
-        `;
-    });
+    // Casilla "+": ahí la vendedora escribe el nombre de cada talle que ofrece (S, 38, Único, 2 años…). Cada talle agregado queda antes del "+".
+    html += `
+        <div class="talleAgregarPublicacion" id="talleAgregarPublicacion">
+            <button type="button" class="talleMasPublicacion" id="botonMasTallePublicacion" onclick="abrirNuevoTallePublicacion()" aria-label="Añadir un talle" title="Añadir un talle">+</button>
+            <div class="talleNuevoCampoPublicacion" id="campoNuevoTallePublicacion" style="display:none;">
+                <input type="text" id="nombreNuevoTallePublicacion" maxlength="${MAX_LARGO_TALLE_PUBLICACION}" placeholder="Nombre del talle" autocomplete="off" enterkeyhint="done" onkeydown="teclaNuevoTallePublicacion(event)">
+                <button type="button" class="botonAgregarTallePublicacion" onclick="confirmarNuevoTallePublicacion()">Agregar</button>
+                <button type="button" class="botonCerrarTallePublicacion" onclick="cerrarNuevoTallePublicacion()" aria-label="Cerrar">✕</button>
+            </div>
+        </div>
+    `;
 
     // "A medida" queda como opción no obligatoria solo en el modo
     // neutral (nadie tildó tipo de trabajo, o tildó ambos y todavía no eligió).
     if (modoEfectivo === "neutral") {
-        html += `
+        htmlAMedida = `
             <label class="talleCheckPublicacion">
                 <input type="checkbox" value="A medida" name="tallePublicacion" onchange="actualizarTablaMedidasPublicacion()">
                 A medida
@@ -937,15 +942,135 @@ function renderizarTallesPublicacion() {
         `;
     }
 
-    contenedor.innerHTML = html;
+    contenedor.innerHTML = html + htmlAMedida;
+    propios.forEach(function(talle) { agregarTallePropioPublicacion(talle); });
     actualizarTablaMedidasPublicacion();
+}
+
+// ==============================
+// TALLES PROPIOS: la vendedora escribe el nombre de cada talle con la casilla "+"
+// ==============================
+const MAX_LARGO_TALLE_PUBLICACION = 20;
+const MAX_TALLES_PROPIOS_PUBLICACION = 20;
+
+function normalizarNombreTallePublicacion(texto) {
+    return String(texto == null ? "" : texto).replace(/\s+/g, " ").trim().slice(0, MAX_LARGO_TALLE_PUBLICACION);
+}
+
+// Id seguro para los campos de la tabla de medidas: el nombre del talle puede tener cualquier carácter, así que se pasa a códigos.
+function idTallePublicacion(talle) {
+    return Array.from(String(talle)).map(function(c) { return c.codePointAt(0).toString(16); }).join("_");
+}
+
+function tallesPropiosActualesPublicacion() {
+    return Array.from(document.querySelectorAll("#listaTallesPublicacion .talleChipPropioPublicacion input")).map(function(casilla) {
+        return casilla.value;
+    });
+}
+
+function talleYaCargadoPublicacion(nombre) {
+    const buscado = nombre.toLowerCase();
+    // Solo las casillas: el campo de texto donde se escribe el talle también está dentro de la lista.
+    return Array.from(document.querySelectorAll('#listaTallesPublicacion input[type="checkbox"]')).some(function(casilla) {
+        return casilla.value.toLowerCase() === buscado;
+    });
+}
+
+// Agrega un talle (ya escrito) a la lista. Devuelve false si no se pudo (vacío, repetido o "A medida").
+function agregarTallePropioPublicacion(nombreCrudo) {
+    const nombre = normalizarNombreTallePublicacion(nombreCrudo);
+    const lugar = document.getElementById("talleAgregarPublicacion");
+    if (!nombre || !lugar || nombre.toLowerCase() === "a medida" || talleYaCargadoPublicacion(nombre)) return false;
+
+    const chip = document.createElement("div");
+    chip.className = "talleCheckPublicacion talleChipPropioPublicacion";
+    const casilla = document.createElement("input");
+    casilla.type = "checkbox";
+    casilla.checked = true;
+    casilla.name = "tallePublicacion";
+    casilla.value = nombre;
+    const texto = document.createElement("span");
+    texto.textContent = nombre;
+    const quitar = document.createElement("button");
+    quitar.type = "button";
+    quitar.className = "quitarTallePublicacion";
+    quitar.textContent = "×";
+    quitar.setAttribute("aria-label", "Quitar el talle " + nombre);
+    quitar.onclick = function() {
+        chip.remove();
+        actualizarTablaMedidasPublicacion();
+    };
+    chip.append(casilla, texto, quitar);
+    lugar.parentNode.insertBefore(chip, lugar);
+    return true;
+}
+
+function abrirNuevoTallePublicacion() {
+    if (tallesPropiosActualesPublicacion().length >= MAX_TALLES_PROPIOS_PUBLICACION) {
+        alert("Llegaste al máximo de " + MAX_TALLES_PROPIOS_PUBLICACION + " talles por publicación.");
+        return;
+    }
+    document.getElementById("botonMasTallePublicacion").style.display = "none";
+    document.getElementById("campoNuevoTallePublicacion").style.display = "flex";
+    document.getElementById("talleAgregarPublicacion").classList.add("abierto");
+    const campo = document.getElementById("nombreNuevoTallePublicacion");
+    campo.value = "";
+    campo.focus();
+}
+
+function cerrarNuevoTallePublicacion() {
+    const campo = document.getElementById("campoNuevoTallePublicacion");
+    if (!campo) return;
+    campo.style.display = "none";
+    document.getElementById("botonMasTallePublicacion").style.display = "";
+    document.getElementById("talleAgregarPublicacion").classList.remove("abierto");
+}
+
+// "Agregar": suma el talle y deja el campo abierto para seguir con el siguiente (S, M, L…).
+function confirmarNuevoTallePublicacion() {
+    const campo = document.getElementById("nombreNuevoTallePublicacion");
+    const nombre = normalizarNombreTallePublicacion(campo.value);
+
+    if (!nombre) {
+        cerrarNuevoTallePublicacion();
+        return;
+    }
+    if (nombre.toLowerCase() === "a medida") {
+        alert(talleYaCargadoPublicacion("A medida")
+            ? "“A medida” ya tiene su propia casilla, al lado del “+”."
+            : "En esta publicación no se puede ofrecer “A medida”.");
+        return;
+    }
+    if (talleYaCargadoPublicacion(nombre)) {
+        alert("Ese talle ya está en la lista.");
+        return;
+    }
+    if (tallesPropiosActualesPublicacion().length >= MAX_TALLES_PROPIOS_PUBLICACION) {
+        alert("Llegaste al máximo de " + MAX_TALLES_PROPIOS_PUBLICACION + " talles por publicación.");
+        return;
+    }
+
+    agregarTallePropioPublicacion(nombre);
+    actualizarTablaMedidasPublicacion();
+    campo.value = "";
+    campo.focus();
+}
+
+function teclaNuevoTallePublicacion(evento) {
+    if (evento.key === "Enter") {
+        evento.preventDefault();
+        confirmarNuevoTallePublicacion();
+    } else if (evento.key === "Escape") {
+        evento.preventDefault();
+        cerrarNuevoTallePublicacion();
+    }
 }
 
 // Se llama cuando el usuario cambia la respuesta de "¿Es reventa o
 // la fabricás vos?": recalcula si "A medida" va obligatorio,
 // opcional o deshabilitado para esta publicación puntual.
 function actualizarTallesSegunOrigenPublicacion() {
-    renderizarTallesPublicacion();
+    renderizarTallesPublicacion(true);
 }
 
 function prepararFormularioPublicacion() {
@@ -1695,6 +1820,10 @@ function obtenerTextoTipoVentaPublicacion(producto) {
 function actualizarTablaMedidasPublicacion() {
     const cuerpo = document.getElementById("cuerpoTablaMedidasPublicacion");
 
+    // Al sumar o quitar un talle se vuelve a armar la tabla: guardamos lo que ya estaba escrito para no perderlo.
+    const escritos = {};
+    cuerpo.querySelectorAll("input").forEach(function(campo) { if (campo.id) escritos[campo.id] = campo.value; });
+
     const talles = Array.from(
         document.querySelectorAll('#listaTallesPublicacion input:checked')
     ).map(function(casilla) {
@@ -1711,11 +1840,11 @@ function actualizarTablaMedidasPublicacion() {
             `;
         }
 
-        const idSeguro = talle.replace(/\s+/g, "_");
+        const idSeguro = idTallePublicacion(talle);
 
         return `
             <tr>
-                <td>${talle}</td>
+                <td>${escaparHTMLNivan(talle)}</td>
                 <td><input type="number" min="0" id="busto_${idSeguro}"></td>
                 <td><input type="number" min="0" id="cintura_${idSeguro}"></td>
                 <td><input type="number" min="0" id="cadera_${idSeguro}"></td>
@@ -1723,6 +1852,11 @@ function actualizarTablaMedidasPublicacion() {
             </tr>
         `;
     }).join("");
+
+    Object.keys(escritos).forEach(function(id) {
+        const campo = document.getElementById(id);
+        if (campo) campo.value = escritos[id];
+    });
 }
 
 function obtenerPublicacionesNivan() {
@@ -1926,7 +2060,7 @@ function publicarProducto() {
     talles.forEach(function(talle) {
         if (talle === "A medida") return;
 
-        const idSeguro = talle.replace(/\s+/g, "_");
+        const idSeguro = idTallePublicacion(talle);
 
         tablaMedidas[talle] = {
             busto: document.getElementById("busto_" + idSeguro).value,

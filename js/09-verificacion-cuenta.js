@@ -1098,7 +1098,7 @@ function renderizarPerfilLateralBaseNivan() {
             </button>
             ${enTiendaNivan ? fotoTiendaNivan : foto}
             <div>
-                <p class="nombrePerfilLateral">${enTiendaNivan ? nombreVendedor : obtenerNombreMostradoUsuario(usuarioActual)}</p>
+                <p class="nombrePerfilLateral">${enTiendaNivan ? nombreVendedor : obtenerNombreMostradoUsuario(usuarioActual)}${insigniaNivanHTML(usuarioActual)}</p>
                 ${enTiendaNivan
                     ? `<p class="subTextoPerfilLateral">ID: ${escaparHTMLNivan(obtenerIdTiendaNivan(usuarioActual.id) || "—")}</p>`
                     : `<p class="subTextoPerfilLateral">ID: ${usuarioActual.idPublico || "—"}</p>

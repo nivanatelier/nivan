@@ -87,7 +87,7 @@ function htmlFilaUsuarioBusquedaNivan(u) {
     return `<div class="filaPersonaFeedNivan" onclick="abrirPerfilPersonalNivan('${escaparHTMLNivan(u.id)}', true)">
         ${foto}
         <div>
-            <p class="nombrePerfilLateral">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}</p>
+            <p class="nombrePerfilLateral">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${insigniaNivanHTML(u)}</p>
             <p class="subTextoPerfilLateral">ID: ${escaparHTMLNivan(u.idPublico || "—")}</p>
         </div>
     </div>`;

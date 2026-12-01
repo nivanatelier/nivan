@@ -93,7 +93,7 @@
         return {
             nombre: rp.nombre, apodo: rp.apodo || "", idPublico: rp.idPublico, foto: rp.foto || "",
             bio: rp.bio || "", bioTrabajo: rp.bioTrabajo || "", pais: rp.pais || "AR",
-            portafolio: rp.portafolio || [], tiendas: rp.tiendas || {},
+            portafolio: rp.portafolio || [], tiendas: rp.tiendas || {}, insignia: !!rp.insignia,
             verificacion: rp.verificado ? { estado: "aprobada", enviada: 0, revisada: 0, motivo: "" } : null
         };
     }

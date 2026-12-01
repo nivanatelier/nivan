@@ -170,7 +170,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
         fila = (r.j.porLiberar || []).find(function (x) { return x.pedidoId === B.ped.id; });
         chequear('envío gratis: 100.000 − 15.000 = 85.000 (el envío lo cubre el vendedor, NIVAN no lo devuelve)', fila && fila.total === 100000 && fila.neto === 85000 && fila.envioReconocido === 0 && fila.envioGratis === true, fila);
         r = await get('/api/notificaciones', v1.c);
-        chequear('el aviso de venta le dice que el envío lo paga él y que NIVAN no se lo devuelve', (r.j.notificaciones || []).some(function (n) { return /no te lo devuelve/.test(n.texto || '') && n.pedidoId === B.ped.id; }), (r.j.notificaciones || []).map(function (n) { return n.texto; }));
+        chequear('el aviso de venta dice que el pedido tiene envío gratis y corre por su cuenta (sin mencionar la cláusula)', (r.j.notificaciones || []).some(function (n) { return /tiene envío gratis y corre por tu cuenta/.test(n.texto || '') && !/aceptaste/.test(n.texto || '') && n.pedidoId === B.ped.id; }), (r.j.notificaciones || []).map(function (n) { return n.texto; }));
     }
 
     console.log(fallos ? '\n' + fallos + ' fallo(s)' : '\nTodo bien');

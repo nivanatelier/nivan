@@ -42,23 +42,39 @@
     }
 
     // ---- 1) Checkout: solo transferencia ----
+    // Aviso de compra protegida: se muestra siempre en el checkout, en Argentina y en Uruguay.
+    function asegurarAvisoProtegida() {
+        const selPago = document.getElementById("pagoCompra");
+        if (!selPago || document.getElementById("avisoProtegidaPagoNivan")) return;
+        const aviso = document.createElement("div");
+        aviso.id = "avisoProtegidaPagoNivan";
+        aviso.className = "avisoProtegidaPagoNivan";
+        aviso.innerHTML = "<span aria-hidden=\"true\">🛡️</span><p>Tu compra está protegida por nosotros: podés solicitar una devolución o reembolso por algún problema con el producto.</p>";
+        selPago.parentNode.appendChild(aviso);
+    }
+
     function aplicarCheckout() {
+        asegurarAvisoProtegida();
         const sel = document.getElementById("pagoCompra");
         const cuenta = cuentaDe(paisDeLaCuenta());
         if (!sel || !cuenta || !cuenta.activo) return;
+        const envioSel = document.getElementById("envioCompra");
+        if (envioSel && document.activeElement === envioSel) return;   // el desplegable de envío está abierto
         Array.prototype.forEach.call(sel.options, function (o) {
-            if (o.value === "Transferencia") o.textContent = "Transferencia bancaria (alias de NIVAN)";
-            else if (o.value !== "") { o.disabled = true; o.hidden = true; }
+            if (o.value === "Transferencia") { if (o.textContent !== "Transferencia bancaria (alias de NIVAN)") o.textContent = "Transferencia bancaria (alias de NIVAN)"; }
+            else if (o.value !== "") { if (!o.disabled) o.disabled = true; if (!o.hidden) o.hidden = true; }
         });
         if (sel.value !== "Transferencia") sel.value = "Transferencia";
-        sel.disabled = true;
+        if (!sel.disabled) sel.disabled = true;
         if (!document.getElementById("notaPagoTempNivan")) {
             const nota = document.createElement("small");
             nota.id = "notaPagoTempNivan";
             nota.className = "notaPagoTempNivan";
-            nota.textContent = "Pagás por transferencia a la cuenta de NIVAN. Cuando confirmes la compra te mostramos el alias. Tu pedido se confirma al verificar el pago. NIVAN retiene el dinero un mes y no se lo libera al vendedor hasta entonces: durante ese mes podés pedir devoluciones y reembolsos; después ya no podés reclamar.";
-            sel.parentNode.appendChild(nota);
+            nota.textContent = "Pagás por transferencia a la cuenta de NIVAN. Cuando confirmes la compra te mostramos el alias. Tu pedido se confirma al verificar el pago.";
+            // La nota va antes del aviso de compra protegida.
+            sel.parentNode.insertBefore(nota, document.getElementById("avisoProtegidaPagoNivan"));
         }
+
     }
 
     // ---- 2) Bloque de pago dentro de cada pedido ----
@@ -108,10 +124,23 @@
         // ENVÍOS: la comisión es solo sobre los productos; el envío que pagó el vendedor se le devuelve aparte.
         if (pt.envioReconocido > 0) {
             return `<p class="notaPagoTempNivan">Productos ${plata(p, pt.productosMonto)} − comisión de NIVAN ${esc(pt.comisionPorcentaje || "")}% (${plata(p, pt.comisionMonto)}) + envío que pagaste ${plata(p, pt.envioReconocido)} = ${plata(p, pt.netoMonto)}.</p>
-            <p class="notaPagoTempNivan">La comisión es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones. El envío es un monto aproximado: si te salió más barato, la diferencia es tuya.</p>`;
+            <p class="notaPagoTempNivan">La comisión es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.</p>`;
         }
         return `<p class="notaPagoTempNivan">Total del pedido ${plata(p, p.total)} − comisión de NIVAN ${esc(pt.comisionPorcentaje || "")}% (${plata(p, pt.comisionMonto)}) = ${plata(p, pt.netoMonto)}.</p>
-            <p class="notaPagoTempNivan">La comisión es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.${p.envioTipo && p.envioGratis ? " Este pedido tuvo envío gratis: el envío lo pagás vos y no se te devuelve, como aceptaste al crear tu tienda." : ""}</p>`;
+            <p class="notaPagoTempNivan">La comisión es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.${p.envioTipo && p.envioGratis ? " Este pedido tuvo envío gratis y corrió por tu cuenta." : ""}</p>`;
+    }
+
+    // Lo que escribió el vendedor en el campo de cobro y si dejó el cartel abierto o cerrado, por pedido.
+    const CLAVE_BORRADOR_COBRO = "nivanCobroBorrador", CLAVE_ABIERTO_COBRO = "nivanCobroAbierto";
+    function leerMapaCobro(c) { try { const v = JSON.parse(localStorage.getItem(c) || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch (e) { return {}; } }
+    function ponerMapaCobro(c, id, valor) {
+        try {
+            const m = leerMapaCobro(c);
+            if (valor == null) delete m[id]; else m[id] = valor;
+            const claves = Object.keys(m);
+            if (claves.length > 100) delete m[claves[0]];
+            localStorage.setItem(c, JSON.stringify(m));
+        } catch (e) {}
     }
 
     function bloqueVendedor(p, pt) {
@@ -120,19 +149,26 @@
         if (pt.liberado) return `<div class="pagoTempNivan confirmado"><strong>💸 Dinero liberado</strong><p>Te transferimos ${pt.netoMonto != null ? "<b>" + plata(p, pt.netoMonto) + "</b>" : "el pago"}${pt.liberadoEn ? " el " + fecha(pt.liberadoEn, pais) : ""}.</p>${detalleComisionNivan(p, pt)}</div>`;
         if (pt.devuelto) return `<div class="pagoTempNivan"><strong>↩️ Pago devuelto al comprador</strong></div>`;
         const id = idSeguro(p.id);
-        const cuenta = pt.cobro && pt.cobro.cuenta;
-        const estado = cuenta
-            ? `<p class="notaPagoTempNivan">✔ Cuenta cargada (termina en …${esc(String(cuenta).slice(-4))}). Podés cambiarla hasta que te liberemos el dinero.</p>`
-            : `<p class="rechazoPagoTempNivan">Falta que cargues tu ${uy ? "alias o cuenta bancaria" : "CVU o alias"} para poder pagarte.</p>`;
-        return `<div class="pagoTempNivan confirmado">
-            <strong>💰 Pago confirmado por NIVAN</strong>
+        const cuenta = (pt.cobro && pt.cobro.cuenta) || "";
+        const borrador = leerMapaCobro(CLAVE_BORRADOR_COBRO)[id];                       // lo que escribió y todavía no se guardó (no se pierde si la pantalla se redibuja)
+        const valor = borrador != null ? borrador : cuenta;
+        const sinGuardar = borrador != null && borrador.trim() !== cuenta;
+        const marcaAbierto = leerMapaCobro(CLAVE_ABIERTO_COBRO)[id];
+        const abierto = marcaAbierto != null ? !!marcaAbierto : !cuenta;                // sin cuenta cargada se abre solo; con cuenta queda cerrado (se puede abrir y cerrar)
+        const estado = sinGuardar
+            ? `<p class="notaPagoTempNivan estadoCobroNivan">Se guarda sola cuando terminás de escribir, o tocá el botón.</p>`
+            : cuenta
+                ? `<p class="notaPagoTempNivan estadoCobroNivan">✔ Cuenta guardada. Podés cambiarla o borrarla hasta que te liberemos el dinero.</p>`
+                : `<p class="rechazoPagoTempNivan estadoCobroNivan">Falta que cargues tu ${uy ? "alias o cuenta bancaria" : "CVU o alias"} para poder pagarte.</p>`;
+        return `<details class="pagoTempNivan confirmado desplegablePagoNivan" data-pedido="${id}"${abierto ? " open" : ""}>
+            <summary><strong>💰 Pago confirmado por NIVAN</strong>${cuenta ? "" : `<span class="faltaCuentaNivan">falta tu ${uy ? "cuenta" : "CVU o alias"}</span>`}</summary>
             <p>Por seguridad, el dinero se te libera el <b>${fecha(pt.liberarEl, pais)}</b>. Lo transferimos ${uy ? "al alias o la cuenta" : "al CVU o alias"} que cargues acá.</p>
-            <p class="notaPagoTempNivan">Durante ese mes el comprador puede pedir devoluciones y reembolsos. Si se aprueba uno antes de la fecha, el dinero se le devuelve al comprador. Pasada la fecha, el comprador ya no puede reclamar.</p>
+            <p class="notaPagoTempNivan">Durante ese mes el comprador puede pedir devoluciones y reembolsos. Pasada la fecha, el comprador ya no puede reclamar.</p>
             ${pt.netoMonto != null ? `<p class="notaPagoTempNivan">Vas a recibir <b>${plata(p, pt.netoMonto)}</b>.</p>` : ""}${detalleComisionNivan(p, pt)}
             ${estado}
-            <input type="text" class="campoCobroTempNivan" placeholder="${uy ? "Alias o cuenta (podés poner el banco)" : "CVU (22 números) o alias"}" autocomplete="off" autocapitalize="off" maxlength="60">
+            <input type="text" class="campoCobroTempNivan" value="${esc(valor)}" placeholder="${uy ? "Alias o cuenta (podés poner el banco)" : "CVU (22 números) o alias"}" autocomplete="off" autocapitalize="off" maxlength="60">
             <button type="button" class="accionPedidoNivan" onclick="guardarCobroTemporalNivan('${id}', this)">${cuenta ? "Actualizar cuenta" : "Guardar cuenta"}</button>
-        </div>`;
+        </details>`;
     }
 
     window.bloquePagoTemporalNivan = function (p, modo) {
@@ -229,21 +265,78 @@
         entrada.click();
     };
 
+    // Manda la cuenta al servidor (vacía = la borra). Sirve para el botón y para el guardado automático.
+    async function enviarCobro(idPedido, cuenta, caja, silencioso) {
+        const estado = caja ? caja.querySelector(".estadoCobroNivan") : null;
+        const r = await apiNivan("/api/pagos-temporal/cobro", { pedidoId: idPedido, cuenta: cuenta });
+        if (!r.ok) {
+            const msg = r.error || "No se pudo guardar la cuenta.";
+            if (silencioso && estado) { estado.className = "rechazoPagoTempNivan estadoCobroNivan"; estado.textContent = msg; }
+            else aviso(msg);
+            return false;
+        }
+        if (typeof incorporarPedidosServidorNivan === "function" && r.pedido) incorporarPedidosServidorNivan([r.pedido]);
+        ponerMapaCobro(CLAVE_BORRADOR_COBRO, idPedido, cuenta ? cuenta : null);
+        if (silencioso) {
+            if (estado) { estado.className = "notaPagoTempNivan estadoCobroNivan"; estado.textContent = cuenta ? "✔ Cuenta guardada. Podés cambiarla o borrarla hasta que te liberemos el dinero." : "Cuenta borrada. Falta que cargues una para poder pagarte."; }
+        } else {
+            refrescarVistas();
+            aviso(cuenta ? "Cuenta guardada. Te transferimos el dinero en la fecha indicada." : "Cuenta borrada.");
+        }
+        return true;
+    }
+    function cuentaGuardadaDe(idPedido) {
+        const p = (typeof obtenerPedidosNivan === "function" ? obtenerPedidosNivan() : []).find(function (x) { return idSeguro(x.id) === idPedido; });
+        return (p && p.pagoTemporal && p.pagoTemporal.cobro && p.pagoTemporal.cobro.cuenta) || "";
+    }
+
     window.guardarCobroTemporalNivan = async function (idPedido, boton) {
         // El mismo pedido puede estar dibujado en dos paneles a la vez: se usa el campo de la tarjeta donde se tocó el botón.
         const caja = boton.closest ? boton.closest(".pagoTempNivan") : null;
         const campo = caja ? caja.querySelector("input") : null;
         const cuenta = campo ? campo.value.trim() : "";
-        if (!cuenta) { aviso("Escribí tu CVU, alias o cuenta."); return; }
+        if (!cuenta && !cuentaGuardadaDe(idPedido)) { aviso("Escribí tu CVU, alias o cuenta."); return; }
         const texto = boton.textContent;
         boton.disabled = true; boton.textContent = "Guardando…";
-        const r = await apiNivan("/api/pagos-temporal/cobro", { pedidoId: idPedido, cuenta: cuenta });
+        await enviarCobro(idPedido, cuenta, caja, false);
         boton.disabled = false; boton.textContent = texto;
-        if (!r.ok) { aviso(r.error || "No se pudo guardar la cuenta."); return; }
-        if (typeof incorporarPedidosServidorNivan === "function" && r.pedido) incorporarPedidosServidorNivan([r.pedido]);
-        refrescarVistas();
-        aviso("Cuenta guardada. Te transferimos el dinero en la fecha indicada.");
     };
+
+    // Guardado automático: lo que se escribe queda guardado como borrador al instante y se manda al servidor al terminar de escribir.
+    const temporizadoresCobro = {};
+    function autoGuardarCobro(campo) {
+        const caja = campo.closest(".desplegablePagoNivan");
+        if (!caja) return;
+        const id = caja.dataset.pedido, valor = campo.value.trim();
+        if (valor === cuentaGuardadaDe(id)) return;
+        enviarCobro(id, valor, caja, true);
+    }
+    document.addEventListener("input", function (e) {
+        const campo = e.target;
+        if (!campo || !campo.classList || !campo.classList.contains("campoCobroTempNivan")) return;
+        const caja = campo.closest(".desplegablePagoNivan");
+        if (!caja) return;
+        const id = caja.dataset.pedido;
+        ponerMapaCobro(CLAVE_BORRADOR_COBRO, id, campo.value);
+        const estado = caja.querySelector(".estadoCobroNivan");
+        if (estado && campo.value.trim() !== cuentaGuardadaDe(id)) { estado.className = "notaPagoTempNivan estadoCobroNivan"; estado.textContent = "Se guarda sola cuando terminás de escribir, o tocá el botón."; }
+        clearTimeout(temporizadoresCobro[id]);
+        temporizadoresCobro[id] = setTimeout(function () { autoGuardarCobro(campo); }, 1800);
+    });
+    document.addEventListener("focusout", function (e) {          // al salir del campo (por ejemplo al tocar "Preparar") se guarda sin esperar
+        const campo = e.target;
+        if (!campo || !campo.classList || !campo.classList.contains("campoCobroTempNivan")) return;
+        const caja = campo.closest(".desplegablePagoNivan");
+        if (caja) clearTimeout(temporizadoresCobro[caja.dataset.pedido]);
+        autoGuardarCobro(campo);
+    });
+    // Abrir y cerrar el cartel: se recuerda por pedido aunque la pantalla se redibuje.
+    document.addEventListener("click", function (e) {
+        const resumen = e.target && e.target.closest ? e.target.closest(".desplegablePagoNivan > summary") : null;
+        if (!resumen) return;
+        const d = resumen.parentNode;
+        ponerMapaCobro(CLAVE_ABIERTO_COBRO, d.dataset.pedido, d.open ? 0 : 1);   // el clic todavía no cambió el estado: queda al revés de como está ahora
+    });
 
     // ---- 4) La compra se escribe en el chat recién cuando el pago está confirmado ----
     function registrarChatsConfirmados() {

@@ -87,6 +87,11 @@ function emailValido(e) { return e.length <= 60 && e.indexOf('..') < 0 && REGEX_
 const ADMINS = String(process.env.ADMIN_EMAILS || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
 function esAdmin(u) { return !!u && ADMINS.indexOf(String(u.email).toLowerCase()) >= 0; }
 
+// Insignia oficial de NIVAN (tilde azul y negro que brilla): solo las cuentas de esta lista.
+// Siempre está nivanatelier@gmail.com; se pueden sumar más con INSIGNIA_EMAILS (separados por coma) en Render.
+const INSIGNIA_EMAILS = ['nivanatelier@gmail.com'].concat(String(process.env.INSIGNIA_EMAILS || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean));
+function tieneInsignia(u) { return !!u && INSIGNIA_EMAILS.indexOf(String(u.email || '').toLowerCase()) >= 0; }
+
 // Segunda llave del panel: además de ser admin, hay que saber ADMIN_CLAVE (una clave compartida solo entre ustedes).
 // Sin ADMIN_CLAVE (mínimo 10 caracteres) el panel queda apagado. El desbloqueo dura 20 minutos desde el último uso.
 const ADMIN_CLAVE = String(process.env.ADMIN_CLAVE || '');
@@ -121,7 +126,7 @@ function usuarioPublico(u) {
         id: u.id, nombre: u.nombre, apodo: u.apodo || '', idPublico: u.idPublico, nombreTienda: u.nombreTienda || '',
         email: u.email, foto: u.foto || '', bio: u.bio || '', bioTrabajo: u.bioTrabajo || '', pais: u.pais || 'AR',
         verificado: esAdmin(u) || !!(u.verificacion && u.verificacion.estado === 'aprobada'),
-        verificacion: verificacionPublica(u), admin: esAdmin(u), restriccion: restriccionPublica(u),
+        verificacion: verificacionPublica(u), admin: esAdmin(u), insignia: tieneInsignia(u), restriccion: restriccionPublica(u),
         desactivada: u.desactivada || null
     };
 }
@@ -1282,6 +1287,7 @@ RUTAS['GET /api/perfiles'] = async function (req, res) {
             id: u.id, nombre: u.nombre, idPublico: u.idPublico, pais: u.pais || 'AR',
             apodo: elegir(p.apodo, u.apodo), foto: elegir(p.foto, u.foto), bio: elegir(p.bio, u.bio), bioTrabajo: elegir(p.bioTrabajo, u.bioTrabajo),
             verificado: esAdmin(u) || !!(u.verificacion && u.verificacion.estado === 'aprobada'),
+            insignia: tieneInsignia(u),
             privacidad: { verPerfil: priv.verPerfil || 'todos', verTienda: priv.verTienda || '' },
             tiendas: p.tiendas || {},
             portafolio: publico && Array.isArray(p.portafolio) ? p.portafolio : []
@@ -1507,6 +1513,24 @@ RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
     }
     datos.vendedorId = u.id;
     datos.pais = entrada.pais === 'UY' ? 'UY' : 'AR';
+    // TALLES: los escribe la vendedora (hasta 20 letras cada uno, sin repetir, máximo 30). Se limpian acá porque después se muestran a los compradores.
+    if (Array.isArray(datos.talles)) {
+        const vistos = {};
+        datos.talles = datos.talles.map(function (t) { return limpiarTextoCorto(t, 20); }).filter(function (t) {
+            if (!t || vistos[t.toLowerCase()]) return false;
+            vistos[t.toLowerCase()] = true;
+            return true;
+        }).slice(0, 30);
+        // La tabla de medidas solo puede tener filas de esos talles, y con valores cortos.
+        if (datos.tablaMedidas && typeof datos.tablaMedidas === 'object' && !Array.isArray(datos.tablaMedidas)) {
+            const tabla = {};
+            datos.talles.forEach(function (t) {
+                const m = datos.tablaMedidas[t];
+                if (m && typeof m === 'object') tabla[t] = { busto: limpiarTextoCorto(m.busto, 8), cintura: limpiarTextoCorto(m.cintura, 8), cadera: limpiarTextoCorto(m.cadera, 8), largo: limpiarTextoCorto(m.largo, 8) };
+            });
+            datos.tablaMedidas = tabla;
+        } else delete datos.tablaMedidas;
+    } else { delete datos.talles; delete datos.tablaMedidas; }
     // STOCK: siempre un entero entre 0 y 10000 (el servidor lo descuenta al comprar). Si no es un número, queda sin controlar.
     if (datos.stock !== undefined && datos.stock !== null && datos.stock !== '') {
         const n = Math.floor(Number(datos.stock));
@@ -1689,6 +1713,7 @@ RUTAS['POST /api/pedidos/crear'] = async function (req, res) {
         await stock.devolverReservadas(db, reserva.hechas);
         throw e;
     }
+    await pagosTemp.avisarPedidoNuevo(filas);   // AVISOS DE COMPRA: al vendedor y a la administración (puntito rojo + push)
     responder(res, 200, { ok: true, numeroPedido: numero, pedidos: filas.map(function (f) { return f.datos; }) });
 };
 
@@ -1730,7 +1755,7 @@ function validarCambioPedido(prev, nuevo, u) {
         const DE_VENDEDOR = { pendiente: ['preparando', 'enviado', 'cancelado'], preparando: ['listo', 'pendiente', 'enviado', 'cancelado'], listo: ['preparando', 'enviado', 'cancelado'] };
         let ok = false;
         if (soyVendedor && (DE_VENDEDOR[e0] || []).indexOf(e1) >= 0) {
-            ok = !(e0 === 'pendiente' && e1 === 'preparando' && !prev.aceptado);
+            ok = !(e0 === 'pendiente' && e1 === 'preparando' && !prev.aceptado && !(+nuevo.aceptado > 0));   // preparar acepta el pedido en el mismo paso
             if (e1 === 'cancelado' && !(nuevo.cancelacion && typeof nuevo.cancelacion === 'object')) ok = false;
         }
         if (!ok && soyComprador && e1 === 'entregado' && e0 !== 'entregado' && e0 !== 'cancelado' && (!prev.vendedorId || e0 === 'enviado')) ok = true;

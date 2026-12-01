@@ -581,7 +581,7 @@ function abrirNotificacion(idNotificacion) {
     }
 
     // Aviso solo para administración: pagos listos para liberar (PAGOS-TEMPORAL).
-    if (notificacion.tipo === "pagoLiberar") {
+    if (notificacion.tipo === "pagoLiberar" || notificacion.tipo === "pagoNuevo" || notificacion.tipo === "pagoVerificar") {
         window.location.href = "admin-pagos.html";
         return;
     }

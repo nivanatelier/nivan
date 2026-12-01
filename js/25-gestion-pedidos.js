@@ -150,9 +150,7 @@ function accionesGestionNivan(p) {
     let atras = "";
     let nota = "";
 
-    if (p.estado === "pendiente" && !p.aceptado) {
-        principal = botonGestionNivan(id, "aceptar", "✅ Aceptar pedido", "principalGestionNivan");
-    } else if (p.estado === "pendiente") {
+    if (p.estado === "pendiente") {
         principal = botonGestionNivan(id, "preparar", "🧵 Preparar", "principalGestionNivan");
     } else if (p.estado === "preparando") {
         principal = botonGestionNivan(id, "listo", "📦 Marcar como listo", "principalGestionNivan");
@@ -289,7 +287,8 @@ function accionGestionNivan(idPedido, accion) {
         p.historial.push({ estado: "pendiente", fecha: ahora, aceptado: true });
         notificarCompradorGestionNivan(p, "✅", "Aceptaron tu pedido", `${p.vendedorNombre} aceptó el pedido ${p.id}`);
         aviso = "Pedido aceptado";
-    } else if (accion === "preparar" && p.estado === "pendiente" && p.aceptado) {
+    } else if (accion === "preparar" && p.estado === "pendiente") {
+        if (!p.aceptado) p.aceptado = ahora;   // ya no hay botón "Aceptar pedido": al preparar queda aceptado
         p.estado = "preparando";
         p.historial.push({ estado: "preparando", fecha: ahora });
         notificarCompradorGestionNivan(p, "🧵", "Están preparando tu pedido", `${p.vendedorNombre} está preparando el pedido ${p.id}`);

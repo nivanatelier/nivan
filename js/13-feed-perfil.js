@@ -92,7 +92,7 @@ function htmlPostGrandeNivan(e, onclick) {
         : "";
     const editado = typeof htmlEditadoNivan === "function" ? htmlEditadoNivan(e.item) : "";
     return `<div class="tarjetaPostTextoNivan tarjetaPostGrandeNivan"${onclick ? ` onclick="${onclick}"` : ""}>
-        <div class="autorTarjetaPostNivan">${avatar}<div class="nombreTarjetaPostNivan">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${idVisible}</div></div>
+        <div class="autorTarjetaPostNivan">${avatar}<div class="nombreTarjetaPostNivan">${escaparHTMLNivan(obtenerNombreMostradoUsuario(u))}${insigniaNivanHTML(u)}${idVisible}</div></div>
         ${texto}
         ${medio}
         ${editado}

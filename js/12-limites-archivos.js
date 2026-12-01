@@ -394,7 +394,7 @@ function seleccionarTalle(boton, idProducto) {
 
     boton.classList.add("activo");
 
-    mostrarAvisoMedidasTalle(boton, idProducto);
+    actualizarEstadoAMedidaDetalleNivan(idProducto);
 }
 
 // ==============================
@@ -434,73 +434,61 @@ function unirListaAvisoTalle(lista) {
     return lista.slice(0, -1).join(", ") + " y " + lista[lista.length - 1];
 }
 
-function mostrarAvisoMedidasTalle(boton, idProducto) {
-    const seccion = boton.closest(".detalleSeccion");
-    if (!seccion) return;
-
-    let aviso = seccion.querySelector(".avisoMedidasTalle");
-    const talle = boton.textContent.trim();
-    const producto = productos.find(function(p) { return p.id === idProducto; });
-
-    // "A medida" y "Consultar" no tienen medidas fijas: sin aviso.
-    if (!producto || ["a medida", "consultar"].indexOf(talle.toLowerCase()) !== -1) {
-        if (aviso) aviso.remove();
-        return;
-    }
-
-    if (!aviso) {
-        aviso = document.createElement("div");
-        aviso.className = "avisoMedidasTalle";
-        seccion.appendChild(aviso);
-    }
-
-    let perfil = null;
+// ¿Tiene el usuario sus medidas cargadas? (busto, cintura y cadera)
+function tieneMedidasCargadasNivan() {
     try {
-        perfil = JSON.parse(localStorage.getItem("nivanPerfilCorporal") || "null");
-    } catch (e) {}
+        const perfil = JSON.parse(localStorage.getItem("nivanPerfilCorporal") || "null");
+        return !!(perfil && perfil.busto && perfil.cintura && perfil.cadera);
+    } catch (e) {
+        return false;
+    }
+}
 
-    const tabla = producto.tablaMedidas || {};
-    let estado = "neutro";
-    let titulo = "📏 ¿Te queda?";
-    let cuerpo = "";
-    let accion = "";
+function esTalleAMedidaNivan(talle) {
+    return String(talle || "").trim().toLowerCase() === "a medida";
+}
 
-    if (!perfil || !perfil.busto || !perfil.cintura || !perfil.cadera) {
-        cuerpo = "Cargá tus medidas y te avisamos si este talle te va a quedar bien.";
-        accion = '<button type="button" class="avisoMedidasTalleBtn" onclick="irAAyudaTalle()">Cargar mis medidas</button>';
-    } else {
-        const evaluacion = evaluarTalleSegunMedidas(tabla[talle], perfil);
+// Para pedir una prenda "A medida" primero hay que cargar las medidas.
+// Si está elegido "A medida" y faltan, se muestra "Cargar mis medidas"
+// y se bloquean "Comprar" y "Agregar al carrito". Con otros talles no
+// se muestra nada.
+function actualizarEstadoAMedidaDetalleNivan(idProducto) {
+    const contenido = document.getElementById("contenidoProducto");
+    if (!contenido) return;
 
-        if (evaluacion.comparadas === 0) {
-            cuerpo = "Este talle no tiene medidas cargadas en la tabla.";
-        } else if (evaluacion.ajustado.length) {
-            estado = "alerta";
-            cuerpo = "⚠️ Este producto podría quedarte ajustado " + unirListaAvisoTalle(evaluacion.ajustado) + ".";
+    const seccion = contenido.querySelector(".detalleSeccion");
+    const activo = contenido.querySelector(".talleBtn.activo");
+    const necesitaMedidas = !!(activo && esTalleAMedidaNivan(activo.textContent) && !tieneMedidasCargadasNivan());
 
-            const alternativa = Object.keys(tabla).find(function(otro) {
-                if (otro === talle) return false;
-                const ev = evaluarTalleSegunMedidas(tabla[otro], perfil);
-                return ev.comparadas > 0 && !ev.ajustado.length && !ev.holgado.length;
-            });
-            if (alternativa) {
-                cuerpo += " Según tus medidas, el talle " + escaparHTMLNivan(alternativa) + " sería compatible.";
-            }
-        } else if (evaluacion.holgado.length) {
-            estado = "alerta";
-            cuerpo = "⚠️ Este producto podría quedarte holgado " + unirListaAvisoTalle(evaluacion.holgado) + ".";
-        } else {
-            estado = "ok";
-            cuerpo = "Según tus medidas: ✅ Compatible con este talle.";
+    let aviso = contenido.querySelector(".avisoMedidasTalle");
+
+    if (necesitaMedidas && seccion) {
+        if (!aviso) {
+            aviso = document.createElement("div");
+            seccion.appendChild(aviso);
         }
+        aviso.className = "avisoMedidasTalle";
+        aviso.innerHTML =
+            "<strong>📏 Medidas</strong>" +
+            "<p>Para pedir esta prenda a medida, primero cargá tus medidas.</p>" +
+            '<button type="button" class="avisoMedidasTalleBtn" onclick="irAAyudaTalle()">Cargar mis medidas</button>';
+    } else if (aviso) {
+        aviso.remove();
     }
 
-    aviso.className = "avisoMedidasTalle " + estado;
-    aviso.innerHTML =
-        '<button type="button" class="avisoMedidasTalleCerrar" aria-label="Cerrar" onclick="this.parentNode.remove()">×</button>' +
-        "<strong>" + titulo + "</strong>" +
-        "<p>" + cuerpo + "</p>" +
-        accion +
-        '<small>Compará tus medidas con la tabla de medidas de la tienda.</small>';
+    contenido.querySelectorAll(".botonComprarDetalle, .botonAgregarCarritoDetalle").forEach(function(btn) {
+        btn.disabled = necesitaMedidas;
+        btn.classList.toggle("bloqueadoPorMedidasNivan", necesitaMedidas);
+    });
+}
+
+// Se usa al comprar o agregar al carrito: si el talle es "A medida" y no hay medidas, frena.
+function exigirMedidasParaAMedidaNivan(talle) {
+    if (!esTalleAMedidaNivan(talle) || tieneMedidasCargadasNivan()) return true;
+    if (typeof mostrarToastNivan === "function") {
+        mostrarToastNivan("Para pedir a medida, primero cargá tus medidas.", 4000);
+    }
+    return false;
 }
 
 document.getElementById("modalProducto").addEventListener(

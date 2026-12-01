@@ -36,17 +36,22 @@
         const sel = document.getElementById("envioCompra");
         if (!sel) return;
         const c = cfg();
+        // Solo se escribe lo que realmente cambia: reescribir las opciones (aunque queden iguales)
+        // hace parpadear el desplegable en el celular.
+        function ponerTexto(o, t) { if (o.textContent !== t) o.textContent = t; }
+        function ponerValor(o, v) { if (o.value !== v) o.value = v; }
+        function ponerEstado(o, oculto) { if (o.hidden !== oculto) o.hidden = oculto; if (o.disabled !== oculto) o.disabled = oculto; }
         Array.prototype.forEach.call(sel.options, function (o) {
             if (esAR()) {
-                o.hidden = false; o.disabled = false;
-                if (o.value === "Retiro") o.value = "Sucursal";
-                if (o.value === "Sucursal") o.textContent = "Envío a sucursal de la empresa de envíos · " + plata(c.sucursal);
-                if (o.value === "Domicilio") o.textContent = "Envío a domicilio · " + plata(c.domicilio);
+                ponerEstado(o, false);
+                if (o.value === "Retiro") ponerValor(o, "Sucursal");
+                if (o.value === "Sucursal") ponerTexto(o, "Envío a sucursal de la empresa de envíos · " + plata(c.sucursal));
+                if (o.value === "Domicilio") ponerTexto(o, "Envío a domicilio · " + plata(c.domicilio));
             } else {
                 // Uruguay: una sola opción, Correo Uruguayo a precio fijo (el servidor ignora lo que se elija acá).
-                if (o.value === "Sucursal") o.value = "Retiro";
-                if (o.value === "Retiro") { o.hidden = true; o.disabled = true; if (sel.value === "Retiro") sel.value = ""; }
-                if (o.value === "Domicilio") o.textContent = "Envío por Correo Uruguayo · " + plata(cfgUY().correo, "UY") + " (gratis desde " + plata(cfgUY().gratisDesde, "UY") + ")";
+                if (o.value === "Sucursal") ponerValor(o, "Retiro");
+                if (o.value === "Retiro") { ponerEstado(o, true); if (sel.value === "Retiro") sel.value = ""; }
+                if (o.value === "Domicilio") ponerTexto(o, "Envío por Correo Uruguayo · " + plata(cfgUY().correo, "UY") + " (gratis desde " + plata(cfgUY().gratisDesde, "UY") + ")");
             }
         });
     }
@@ -97,6 +102,13 @@
     }
     window.calcularEnvioCompraNivan = calcularEnvioCompra;
 
+    // Solo se vuelve a dibujar el resumen si cambió el contenido (evita parpadeos).
+    function escribirResumen(caja, html) {
+        if (caja.dataset.ultimo === html) return;
+        caja.dataset.ultimo = html;
+        caja.innerHTML = html;
+    }
+
     function actualizarResumen() {
         const sel = document.getElementById("envioCompra");
         if (!sel) return;
@@ -111,15 +123,15 @@
         const r = calcularEnvioCompra(sel.value);
         caja.style.display = "";
         if (!esAR()) {
-            if (!r || !r.pedidos.length) { caja.innerHTML = `<small>🚚 Envío por <b>Correo Uruguayo</b> · <b>gratis desde ${plata(cfgUY().gratisDesde, "UY")}</b> en productos. Si no llegás, pagás ${plata(cfgUY().correo, "UY")}.</small>`; return; }
+            if (!r || !r.pedidos.length) { escribirResumen(caja, `<small>🚚 Envío por <b>Correo Uruguayo</b> · <b>gratis desde ${plata(cfgUY().gratisDesde, "UY")}</b> en productos.</small>`); return; }
             const variosUY = r.pedidos.length > 1;
             const lineaUY = r.envio === 0 ? `🚚 Envío por Correo Uruguayo: <b>gratis</b>` : `🚚 Envío por Correo Uruguayo: <b>${plata(r.envio, "UY")}</b>${variosUY ? ` (cada vendedor despacha por separado)` : ""}`;
             const faltaUY = !variosUY && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta, "UY")} en productos para el envío gratis.</small>` : "";
-            caja.innerHTML = `<small>${lineaUY}${faltaUY}<br>💰 Total a pagar: <b>${plata(r.total, "UY")}</b></small>`;
+            escribirResumen(caja, `<small>${lineaUY}${faltaUY}<br>💰 Total a pagar: <b>${plata(r.total, "UY")}</b></small>`);
             return;
         }
         if (!r || !r.pedidos.length) {
-            caja.innerHTML = `<small>🚚 Envío <b>gratis desde ${plata(c.gratisDesde)}</b> en productos. Si no llegás, pagás ${plata(c.sucursal)} a sucursal o ${plata(c.domicilio)} a domicilio.</small>`;
+            escribirResumen(caja, `<small>🚚 Envío <b>gratis desde ${plata(c.gratisDesde)}</b> en productos.</small>`);
             return;
         }
         const varios = r.pedidos.length > 1;
@@ -127,7 +139,7 @@
         if (r.envio === 0) linea = `🚚 Envío: <b>gratis</b>`;
         else linea = `🚚 Envío ${r.tipo === "domicilio" ? "a domicilio" : "a sucursal"}: <b>${plata(r.envio)}</b>${varios ? ` (cada vendedor despacha por separado)` : ""}`;
         const falta = !varios && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta)} en productos para el envío gratis.</small>` : "";
-        caja.innerHTML = `<small>${linea}${falta}<br>💰 Total a pagar: <b>${plata(r.total)}</b></small>`;
+        escribirResumen(caja, `<small>${linea}${falta}<br>💰 Total a pagar: <b>${plata(r.total)}</b></small>`);
     }
 
     // ---- Lo que se muestra en los pedidos ----
@@ -150,31 +162,28 @@
                 if (!(p.envioCosto > 0)) {
                     if (!p.envioGratis) return "";
                     return `<div class="pagoTempNivan">
-                <strong>📦 Envío gratis por Correo Uruguayo: lo cubrís vos</strong>
-                <p>El pedido llegó al envío gratis. Despachalo por <b>Correo Uruguayo</b> y pagá el envío (aproximadamente <b>${plata(p.envioAprox, p.pais)}</b>). <b>NIVAN no te lo devuelve</b>: es la condición de envío gratis que aceptaste al crear tu tienda.</p>
+                <strong>📦 Envío gratis</strong>
+                <p>Este pedido tiene envío gratis y corre por tu cuenta.</p>
             </div>`;
                 }
                 return `<div class="pagoTempNivan">
                 <strong>📦 Enviá este pedido por Correo Uruguayo</strong>
-                <p>El comprador ya pagó el envío. Despachalo por <b>Correo Uruguayo</b> y pagalo vos. Al despachar tenés que cargar el <b>código de seguimiento</b>: el comprador tiene derecho a ver por dónde va su paquete.</p>
-                <p> NIVAN te devuelve <b>${plata(p.envioCosto, p.pais)}</b> junto con el pago de la venta.</p>
-                <p class="notaPagoTempNivan">Enviá siempre por Correo Uruguayo: es el envío que NIVAN te reconoce. Si lo despachás con otra empresa puede costarte más y NIVAN solo te devuelve ${plata(p.envioCosto, p.pais)}: la diferencia la ponés vos.</p>
+                <p>El comprador ya pagó el envío. Despachalo por <b>Correo Uruguayo</b>.</p>
+                <p>NIVAN te devuelve lo que gastes en el envío (<b>${plata(p.envioCosto, p.pais)}</b>) junto con el pago de la venta.</p>
             </div>`;
             }
             const tipo = p.envioTipo === "sucursal" ? "a la sucursal de la empresa de envíos" : "a domicilio";
             if (p.envioCosto > 0) {
                 return `<div class="pagoTempNivan">
-                <strong>📦 El comprador eligió envío ${tipo}: pagalo vos</strong>
-                <p>Despachá el pedido con la empresa de envíos que prefieras y pagá el envío. Cuando todo salga bien, NIVAN te devuelve <b>${plata(p.envioCosto, p.pais)}</b> junto con el pago de la venta.</p>
-                <p class="notaPagoTempNivan">Al despachar tenés que cargar el código de seguimiento: el comprador tiene derecho a ver por dónde va su paquete.</p>
+                <strong>📦 El comprador eligió envío ${tipo}</strong>
+                <p>Despachalo con la empresa que prefieras: cuando se libere tu pago, NIVAN te suma <b>${plata(p.envioCosto, p.pais)}</b> (aproximado) por el envío.</p>
                 <p class="notaPagoTempNivan">Es un monto aproximado: cada empresa cobra distinto. Si te sale más barato, la diferencia es tuya. ${p.envioGratis ? "Para el comprador el envío fue gratis." : "El comprador ya pagó el envío en su compra."}</p>
             </div>`;
             }
             if (p.envioGratis) {
-                const aprox = p.envioAprox > 0 ? ` (aproximadamente <b>${plata(p.envioAprox, p.pais)}</b>)` : "";
                 return `<div class="pagoTempNivan">
-                <strong>📦 Envío gratis ${tipo}: lo cubrís vos</strong>
-                <p>El pedido llegó al envío gratis. Despachalo con la empresa de envíos que prefieras y pagá el envío${aprox}. Cargá el código de seguimiento al despachar: el comprador tiene derecho a ver por dónde va su paquete. <b>NIVAN no te lo devuelve</b>: es la condición de envío gratis que aceptaste al crear tu tienda.</p>
+                <strong>📦 Envío gratis</strong>
+                <p>Este pedido tiene envío gratis y corre por tu cuenta.</p>
             </div>`;
             }
             return "";
@@ -187,6 +196,9 @@
     setInterval(function () {
         const f = document.getElementById("checkoutForm");
         if (!f || f.style.display === "none" || document.hidden) return;
+        // Con el desplegable abierto no se toca nada de la pantalla: cualquier cambio lo hace parpadear.
+        const sel = document.getElementById("envioCompra");
+        if (sel && document.activeElement === sel) return;
         adaptarSelect();
         actualizarResumen();
     }, 1000);

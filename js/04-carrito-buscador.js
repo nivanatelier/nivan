@@ -86,7 +86,7 @@ function abrirEditorItemCarrito(indice) {
                             class="talleBtn ${talle === itemCarrito.talleElegido ? "activo" : ""}"
                             onclick="seleccionarTalle(this)"
                         >
-                            ${talle}
+                            ${escaparHTMLNivan(talle)}
                         </button>
                     `;
                 }).join("")}
@@ -150,6 +150,8 @@ function guardarCambiosItemCarrito() {
     const panel = document.getElementById("panelEditorCarrito");
     const talleBtn = panel.querySelector(".talleBtn.activo");
     const colorBtn = panel.querySelector(".colorChipDetalle.activo");
+
+    if (talleBtn && !exigirMedidasParaAMedidaNivan(talleBtn.textContent)) return;
 
     carrito[indiceEditandoItemCarrito].talleElegido = talleBtn ? talleBtn.textContent.trim() : null;
     carrito[indiceEditandoItemCarrito].colorElegido = colorBtn ? colorBtn.getAttribute("data-hex") : null;
@@ -1069,7 +1071,7 @@ function renderizarOpcionesFiltrosBuscador() {
     contTalle.innerHTML = talles.length
         ? talles.map(function(t) {
             const activo = filtrosBuscador.talles.includes(t) ? "activo" : "";
-            return `<button type="button" class="chipFiltroBuscador ${activo}" data-valor="${t}" onclick="alternarFiltroTalle(this.dataset.valor)">${t}</button>`;
+            return `<button type="button" class="chipFiltroBuscador ${activo}" data-valor="${escaparHTMLNivan(t)}" onclick="alternarFiltroTalle(this.dataset.valor)">${escaparHTMLNivan(t)}</button>`;
         }).join("")
         : `<span class="subTextoPerfilLateral">Todavía no hay talles cargados.</span>`;
 

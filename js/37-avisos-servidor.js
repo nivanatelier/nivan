@@ -142,7 +142,7 @@
     window.addEventListener("load", function () { setTimeout(bajar, 1500); });
     window.addEventListener("online", bajar);
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") bajar(); });
-    setInterval(function () { if (document.visibilityState === "visible") bajar(); }, 30000);
+    setInterval(function () { if (document.visibilityState === "visible") bajar(); }, 15000);
 
     const inicioOriginal = window.completarInicioSesionNivan;
     if (typeof inicioOriginal === "function") {

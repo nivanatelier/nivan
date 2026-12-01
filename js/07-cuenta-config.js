@@ -903,7 +903,7 @@ function renderizarConfigLateral() {
                     ? `<img class="fotoPerfilLateral" src="${escaparHTMLNivan(usuarioActual.foto)}" alt="Foto de perfil">`
                     : `<div class="fotoPerfilLateralVacia">👤</div>`}
                 <div>
-                    <p class="nombrePerfilLateral">${obtenerNombreMostradoUsuario(usuarioActual)}</p>
+                    <p class="nombrePerfilLateral">${obtenerNombreMostradoUsuario(usuarioActual)}${insigniaNivanHTML(usuarioActual)}</p>
                     <p class="subTextoPerfilLateral">ID: ${usuarioActual.idPublico || "—"}</p>
                     <p class="subTextoPerfilLateral">${usuarioActual.email}</p>
                 </div>

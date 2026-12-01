@@ -40,9 +40,9 @@ ok('texto comprador: domicilio con costo', /Envío a domicilio · \$18\.000/.tes
 ok('texto comprador: gratis', /gratis/.test(W.textoEnvioNivan({ envioTipo: 'sucursal', envioComprador: 0 }, 'compra')));
 ok('pedido viejo: muestra lo que tenía', W.textoEnvioNivan({ envio: 'Retiro' }, 'venta') === 'Retiro');
 const b = W.bloqueEnvioVendedorNivan({ envioTipo: 'domicilio', envioCosto: 18000, envioGratis: false, estado: 'pendiente', pais: 'AR' });
-ok('el vendedor ve que tiene que pagar el envío y cuánto le devuelven', /pagalo vos/.test(b) && /\$18\.000/.test(b) && /diferencia es tuya/.test(b), b);
+ok('el vendedor ve cuánto le suma NIVAN por el envío, sin tono de reproche', !/pagalo vos/.test(b) && /NIVAN te suma/.test(b) && /\$18\.000/.test(b), b);
 const g = W.bloqueEnvioVendedorNivan({ envioTipo: 'sucursal', envioCosto: 0, envioAprox: 16000, envioGratis: true, estado: 'pendiente', pais: 'AR' });
-ok('envío gratis: el vendedor ve que lo cubre él y que NIVAN no se lo devuelve', /lo cubrís vos/.test(g) && /NIVAN no te lo devuelve/.test(g) && /\$16\.000/.test(g) && !/pagalo vos/.test(g), g);
+ok('envío gratis: solo dice que tiene envío gratis y corre por su cuenta', /tiene envío gratis y corre por tu cuenta/.test(g) && !/aceptaste/.test(g) && !/pagalo vos/.test(g), g);
 ok('pedido cancelado: no muestra el bloque', W.bloqueEnvioVendedorNivan({ envioTipo: 'domicilio', envioCosto: 18000, estado: 'cancelado' }) === '');
 ok('pedido sin envío (Uruguay/viejo): no muestra el bloque', W.bloqueEnvioVendedorNivan({ envio: 'Retiro' }) === '');
 console.log(fallos ? fallos + ' fallo(s)' : 'Todo bien'); process.exit(fallos ? 1 : 0);

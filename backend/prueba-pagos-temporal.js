@@ -65,6 +65,12 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     chequear('la vendedora todavía NO ve el pedido', r.e === 200 && r.j.pedidos.length === 0, r.t);
     r = await get('/api/pedidos', comp.c);
     chequear('el comprador sí lo ve', r.j.pedidos.length === 1, r.t);
+    r = await get('/api/notificaciones', vend.c);
+    chequear('AVISO: la vendedora recibe "te hicieron un pedido" apenas se compra (aunque falte el pago)', r.j.notificaciones && r.j.notificaciones.some(function (n) { return n.titulo === '¡Te hicieron un pedido!' && n.pedidoId === ped.id && n.cuenta === 'tienda' && n.pais === 'UY'; }), r.t);
+    r = await get('/api/notificaciones', admin);
+    chequear('AVISO: la administración recibe "Nueva compra" con el pedido', r.j.notificaciones && r.j.notificaciones.some(function (n) { return n.tipo === 'pagoNuevo' && n.texto.indexOf(numero) !== -1 && n.pais === 'UY'; }), r.t);
+    r = await get('/api/notificaciones', comp.c);
+    chequear('AVISO: el comprador no recibe el aviso de venta', !(r.j.notificaciones || []).some(function (n) { return n.titulo === '¡Te hicieron un pedido!' || n.tipo === 'pagoNuevo'; }), r.t);
 
     console.log('\nComprobante ("Ya pagué")');
     r = await post('/api/pagos-temporal/comprobante', { numeroPedido: numero, foto: PNG }, otro.c);
@@ -75,6 +81,8 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     chequear('rechaza si falta la foto', r.e === 400, r.t);
     r = await post('/api/pagos-temporal/comprobante', { numeroPedido: numero, foto: PNG }, comp.c);
     chequear('sube el comprobante → verificando', r.e === 200 && r.j.pedidos[0].pagoTemporal.estado === 'verificando', r.t);
+    r = await get('/api/notificaciones', admin);
+    chequear('AVISO: la administración recibe "Comprobante para verificar"', r.j.notificaciones && r.j.notificaciones.some(function (n) { return n.tipo === 'pagoVerificar' && n.texto.indexOf(numero) !== -1; }), r.t);
     r = await post('/api/pagos-temporal/comprobante', { numeroPedido: numero, foto: PNG }, comp.c);
     chequear('no se puede subir dos veces mientras se verifica', r.e === 409, r.t);
 
@@ -123,6 +131,12 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     chequear('la vendedora carga su alias', r.e === 200 && r.j.pedido.pagoTemporal.cobro.cuenta === 'dora.vende.ropa', r.t);
     r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: '0000003100012345678901' }, vend.c);
     chequear('puede cambiarlo por un CVU de 22 números', r.e === 200 && r.j.pedido.pagoTemporal.cobro.cuenta === '0000003100012345678901', r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: '' }, comp.c);
+    chequear('el comprador no puede borrar el cobro de otra persona', r.e === 404, r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: '' }, vend.c);
+    chequear('la vendedora puede borrar su cuenta (texto vacío)', r.e === 200 && !r.j.pedido.pagoTemporal.cobro, r.t);
+    r = await post('/api/pagos-temporal/cobro', { pedidoId: numero, cuenta: '0000003100012345678901' }, vend.c);
+    chequear('y volver a cargarla', r.e === 200 && r.j.pedido.pagoTemporal.cobro.cuenta === '0000003100012345678901', r.t);
     r = await get('/api/pedidos', comp.c);
     chequear('el comprador NO ve la cuenta de la vendedora', r.j.pedidos[0].pagoTemporal.cobro === undefined, r.t);
 
@@ -138,12 +152,9 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
 
     console.log('\nLa vendedora ya puede trabajar el pedido');
     const ahoraPed = (await get('/api/pedidos', vend.c)).j.pedidos[0];
-    const aceptado = JSON.parse(JSON.stringify(ahoraPed)); aceptado.aceptado = Date.now();
-    r = await post('/api/pedidos/actualizar', { pedido: aceptado }, vend.c);
-    chequear('acepta el pedido', r.e === 200 && r.j.pedido.aceptado > 0, r.t);
-    const prep = JSON.parse(JSON.stringify(r.j.pedido)); prep.estado = 'preparando'; prep.historial.push({ estado: 'preparando', fecha: Date.now() });
+    const prep = JSON.parse(JSON.stringify(ahoraPed)); prep.aceptado = Date.now(); prep.estado = 'preparando'; prep.historial.push({ estado: 'preparando', fecha: Date.now() });
     r = await post('/api/pedidos/actualizar', { pedido: prep }, vend.c);
-    chequear('y pasa a preparando', r.e === 200 && r.j.pedido.estado === 'preparando', r.t);
+    chequear('sin botón "Aceptar": al preparar queda aceptado y pasa a preparando en un solo paso', r.e === 200 && r.j.pedido.estado === 'preparando' && r.j.pedido.aceptado > 0, r.t);
 
     console.log('\nLiberación');
     r = await post('/api/admin/pagos-temporal/lista', {}, admin);
