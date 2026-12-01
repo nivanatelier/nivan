@@ -138,7 +138,9 @@ function mostrarCuenta(c) {
     const est = document.createElement("div"); est.className = "estadoCuenta";
     if (c.baneo) {
         est.classList.add("baneada");
-        const parcial = { comprar: "comprar", vender: "vender", comprar_vender: "comprar y vender" }[c.baneo.alcance];
+        const NOMBRES_ACCION = { comprar: "comprar", vender: "vender y publicar productos", posts: "publicar posts", comentarios: "comentar y preguntar" };
+        const acciones = c.baneo.alcance === "comprar_vender" ? ["comprar", "vender"] : String(c.baneo.alcance || "todo").split("+").filter(function (x) { return NOMBRES_ACCION[x]; });
+        const parcial = acciones.map(function (x) { return NOMBRES_ACCION[x]; }).join(", ");
         est.textContent = (c.baneo.permanente ? "🚫 Baneada de forma permanente" : "⏳ " + (parcial ? "Suspendida para " + parcial : "Baneada") + " hasta el " + new Date(c.baneo.hasta).toLocaleDateString("es-UY")) + " · Motivo: " + c.baneo.motivo;
     } else { est.classList.add("libre"); est.textContent = "✅ Sin baneo"; }
     div.append(titulo, mail, est);
@@ -187,7 +189,7 @@ async function banear(c, datos, pregunta) {
 }
 
 // ---------- Baneados / suspendidos ----------
-const TITULOS_BANEO = { permanente: "🚫 Baneo permanente", temporal: "⏳ Baneo temporal", vender: "Suspendidos para vender", comprar: "Suspendidos para comprar", comprar_vender: "Suspendidos para comprar y vender" };
+const TITULOS_BANEO = { permanente: "🚫 Baneo permanente", temporal: "⏳ Baneo temporal", vender: "Suspendidos para vender", comprar: "Suspendidos para comprar", comprar_vender: "Suspendidos para comprar y vender", publicar: "Suspendidos para publicar posts o comentar" };
 async function cargarBaneados() {
     const cont = document.getElementById("listaBaneados");
     cont.textContent = "Cargando…";

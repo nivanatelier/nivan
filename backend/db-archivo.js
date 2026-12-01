@@ -162,7 +162,10 @@ async function idsBaneados() {
     const ahora = Date.now();
     return datos.usuarios.filter(function (u) {
         if (u.desactivada) return true;   // desactivada por su dueña/o: sus publicaciones no se muestran
-        return u.baneo && u.baneo.alcance !== 'comprar' && (u.baneo.permanente || (u.baneo.hasta || 0) > ahora);   // suspensión solo para comprar: no oculta publicaciones
+        // Solo ocultan las publicaciones el baneo total y la suspensión para vender. Las de comprar, publicar posts o comentar no las ocultan.
+        const al = u.baneo && u.baneo.alcance;
+        const oculta = !al || al === 'todo' || String(al).split('+').indexOf('vender') >= 0 || al === 'comprar_vender';
+        return u.baneo && oculta && (u.baneo.permanente || (u.baneo.hasta || 0) > ahora);
     }).map(function (u) { return u.id; });
 }
 // ---- Reseñas ----

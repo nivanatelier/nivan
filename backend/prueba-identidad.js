@@ -65,6 +65,23 @@ const esperar = function (ms) { return new Promise(function (ok) { setTimeout(ok
     r = await post('/api/admin/verificacion/resolver', { usuarioId: D.id, decision: 'rechazada', motivo: 'El documento sale cortado o tapado.' }, admin);
     chk('rechazo con motivo → 200', r.e === 200, r.j);
 
+    console.log('Fecha exacta de cada verificación (antes salía 31 dic 1969) y su historial');
+    const yo = async function (p) { const x = await fetch(BASE + '/api/yo', { headers: { cookie: p.c } }); const j = await x.json(); return (j.usuario && j.usuario.verificacion) || j.verificacion || null; };
+    const real = function (n) { return typeof n === 'number' && n > 1e12; };
+    let v = await yo(D);
+    chk('Darío rechazado: tiene fecha de envío y de revisión reales (no 0 ni vacío)', v && v.estado === 'rechazada' && real(v.enviada) && real(v.revisada), v);
+    chk('y su historial tiene 1 línea (rechazada) con las dos fechas', v && v.historial.length === 1 && v.historial[0].estado === 'rechazada' && real(v.historial[0].enviada) && real(v.historial[0].revisada) && v.historial[0].motivo === 'El documento sale cortado o tapado.', v);
+    await mandar(D);
+    v = await yo(D);
+    chk('al volver a enviar sigue el historial anterior y la nueva queda pendiente', v && v.estado === 'pendiente' && real(v.enviada) && v.historial.length === 1, v);
+    r = await aprobar(D, String(Number(DOC) + 2));
+    v = await yo(D);
+    chk('al aprobarla: 2 líneas (rechazada, aprobada), cada una con su fecha exacta', r.e === 200 && v.estado === 'aprobada' && real(v.revisada) && v.historial.length === 2 && v.historial[0].estado === 'rechazada' && v.historial[1].estado === 'aprobada' && real(v.historial[1].revisada) && v.historial[1].revisada >= v.historial[0].revisada, v);
+    v = await yo(A);
+    chk('Ana (aprobada y luego cancelada): su historial termina en "cancelada" y todas las fechas son reales', v && v.historial.length >= 1 && v.historial[v.historial.length - 1].estado === 'cancelada' && v.historial.every(function (x) { return real(x.revisada); }), v);
+    v = await yo({ c: admin });
+    chk('la cuenta de administración nunca devuelve fecha 0 (o es real o viene vacía)', v && v.estado === 'aprobada' && (v.revisada === null || real(v.revisada)) && (v.enviada === null || real(v.enviada)), v);
+
     if (Number(process.env.VERIF_FOTOS_DIAS || 0) > 0 && Number(process.env.VERIF_FOTOS_DIAS) < 0.01) {
         console.log('Borrado automático de fotos (espera hasta 30 s)');
         let quedan = true;

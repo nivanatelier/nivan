@@ -98,11 +98,23 @@ setInterval(function () {
     const ahora = Date.now();
     desbloqueos.forEach(function (v, k) { if (v < ahora) desbloqueos.delete(k); });
 }, 600 * 1000).unref();
+// VERIFICACIONES: cada vez que se revisa una verificación (aprobada, rechazada o cancelada) se guarda una línea en v.historial con las fechas exactas.
+function fechaValida(n) { n = Number(n); return n > 86400000 ? n : null; }   // 0, vacío o antes de 1970-01-02 no son fechas reales
+function historialVerif(v, entrada) {
+    const h = (v && Array.isArray(v.historial) ? v.historial : []).slice(-19);
+    h.push(entrada);
+    return h;
+}
+function historialVerifPublico(v) {
+    return (v && Array.isArray(v.historial) ? v.historial : []).slice(-20).map(function (x) {
+        return { estado: String(x.estado || '').slice(0, 12), enviada: fechaValida(x.enviada), revisada: fechaValida(x.revisada), motivo: String(x.motivo || '').slice(0, 200) };
+    });
+}
 function verificacionPublica(u) {
     // Las cuentas de administración de Nivan (ADMIN_EMAILS) siempre cuentan como verificadas: no tienen que mandar documentos.
-    if (esAdmin(u)) return { estado: 'aprobada', enviada: u.creado || 0, revisada: u.creado || 0, motivo: '', bloqueoReclamos: false };
+    if (esAdmin(u)) return { estado: 'aprobada', enviada: fechaValida(u.creado), revisada: fechaValida(u.creado), motivo: '', bloqueoReclamos: false, historial: [] };
     const v = u.verificacion;
-    return v ? { estado: v.estado, enviada: v.enviada, revisada: v.revisada || null, motivo: v.motivo || '', bloqueoReclamos: !!v.bloqueoReclamos } : null;
+    return v ? { estado: v.estado, enviada: fechaValida(v.enviada), revisada: fechaValida(v.revisada), motivo: v.motivo || '', bloqueoReclamos: !!v.bloqueoReclamos, historial: historialVerifPublico(v) } : null;
 }
 function usuarioPublico(u) {
     return {
@@ -117,8 +129,29 @@ function usuarioPublico(u) {
 // Cuenta baneada: no puede entrar, no puede publicar, y sus publicaciones dejan de verse.
 // Un baneo temporal se termina solo cuando pasa la fecha (no hace falta hacer nada).
 // Un baneo tiene un "alcance": 'todo' (no puede entrar; es lo de siempre), o una suspensión parcial:
-// 'comprar', 'vender' o 'comprar_vender' (sigue pudiendo entrar, pero no hacer eso). Sin alcance = 'todo'.
-function alcanceDe(b) { return (b && (b.alcance === 'comprar' || b.alcance === 'vender' || b.alcance === 'comprar_vender')) ? b.alcance : 'todo'; }
+// 'comprar', 'vender' (incluye publicar productos y crear cupones), 'posts' (publicar posts en el perfil) y 'comentarios' (comentar y preguntar),
+// solos o combinados con "+" (ej. 'vender+posts'; 'comprar_vender' es el nombre de siempre de comprar+vender). Sigue pudiendo entrar, pero no hacer eso. Sin alcance = 'todo'.
+const ACCIONES_SUSPENSION = ['comprar', 'vender', 'posts', 'comentarios'];
+const NOMBRE_ACCION = { comprar: 'comprar', vender: 'vender y publicar productos', posts: 'publicar posts', comentarios: 'comentar y preguntar' };
+function accionesDe(b) {
+    const a = b && typeof b.alcance === 'string' ? b.alcance : 'todo';
+    if (a === 'comprar_vender') return ['comprar', 'vender'];
+    const partes = a.split('+');
+    return ACCIONES_SUSPENSION.filter(function (x) { return partes.indexOf(x) >= 0; });
+}
+function alcanceDe(b) {
+    const ac = accionesDe(b);
+    if (!ac.length) return 'todo';
+    return ac.length === 2 && ac[0] === 'comprar' && ac[1] === 'vender' ? 'comprar_vender' : ac.join('+');
+}
+function alcanceValido(a) {
+    if (a === 'todo' || a === 'comprar_vender') return true;
+    return typeof a === 'string' && a.length > 0 && a.split('+').every(function (x) { return ACCIONES_SUSPENSION.indexOf(x) >= 0; });
+}
+function nombresAcciones(ac) {
+    const n = ac.map(function (x) { return NOMBRE_ACCION[x]; });
+    return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1] : n.join('');
+}
 function vigente(b) {
     if (!b) return null;
     if (b.permanente) return b;
@@ -135,13 +168,14 @@ function restriccionActiva(u) {    // solo las suspensiones parciales
 function restriccionPublica(u) {
     const b = restriccionActiva(u);
     if (!b) return null;
-    const a = alcanceDe(b);
-    return { comprar: a === 'comprar' || a === 'comprar_vender', vender: a === 'vender' || a === 'comprar_vender', hasta: b.hasta || null, motivo: b.motivo || '' };
+    const ac = accionesDe(b);
+    return { comprar: ac.indexOf('comprar') >= 0, vender: ac.indexOf('vender') >= 0, posts: ac.indexOf('posts') >= 0, comentarios: ac.indexOf('comentarios') >= 0, hasta: b.hasta || null, motivo: b.motivo || '' };
 }
 function textoRestriccion(b, accion) {
-    const a = alcanceDe(b);
-    const que = a === 'comprar_vender' ? 'comprar ni vender' : (a === 'comprar' ? 'comprar' : 'vender');
-    return 'No podés ' + (accion ? (accion === 'vender' ? 'vender' : 'comprar') : que) + ' hasta el ' + fechaCorta(b.hasta) + '.' + (b.motivo ? ' Motivo: ' + b.motivo : '');
+    const ac = accionesDe(b);
+    const que = accion ? { vender: 'vender ni publicar productos', comprar: 'comprar', posts: 'publicar posts', comentarios: 'comentar ni hacer preguntas' }[accion] || 'hacer esto'
+        : (ac.length === 2 && ac[0] === 'comprar' && ac[1] === 'vender' ? 'comprar ni vender' : nombresAcciones(ac));
+    return 'No podés ' + que + ' hasta el ' + fechaCorta(b.hasta) + '.' + (b.motivo ? ' Motivo: ' + b.motivo : '');
 }
 // Cualquier medida activa (total o parcial), para mostrársela a la administración.
 function moderacionPublica(u) {
@@ -634,7 +668,7 @@ RUTAS['POST /api/verificacion'] = async function (req, res) {
     if (!codigoVerifValido(b.codigo)) return error(res, 400, 'El código de tu selfie venció o no es válido. Sacate la selfie de nuevo con el código que te muestra la app.');
     codigosUsados.set(firmaCodigoVerif(b.codigo.codigo, Number(b.codigo.vence)), Number(b.codigo.vence));
     const previa = u.verificacion || {};
-    const nueva = { estado: 'pendiente', enviada: Date.now(), bloqueoReclamos: !!previa.bloqueoReclamos, codigo: b.codigo.codigo };
+    const nueva = { estado: 'pendiente', enviada: Date.now(), bloqueoReclamos: !!previa.bloqueoReclamos, codigo: b.codigo.codigo, historial: Array.isArray(previa.historial) ? previa.historial.slice(-19) : [] };
     await db.guardarVerificacion(u.id, nueva, fotos);
     responder(res, 200, { ok: true, verificacion: verificacionPublica({ verificacion: nueva }) });
 };
@@ -751,7 +785,9 @@ RUTAS['POST /api/admin/verificacion/cancelar'] = async function (req, res) {
     if (esAdmin(u)) return error(res, 400, 'Una cuenta de administración no necesita verificación.');
     const motivo = limpiarTextoCorto(b.motivo, 200) || 'Tu identidad fue cancelada. Volvé a verificarla.';
     await liberarDocumentoDe(id);   // el documento queda libre para poder verificarse de nuevo
-    await db.resolverVerificacion(id, { estado: 'rechazada', enviada: u.verificacion.enviada, revisada: Date.now(), motivo: motivo, bloqueoReclamos: !!u.verificacion.bloqueoReclamos, cancelada: true }, false);
+    const ahoraCancel = Date.now();
+    await db.resolverVerificacion(id, { estado: 'rechazada', enviada: u.verificacion.enviada, revisada: ahoraCancel, motivo: motivo, bloqueoReclamos: !!u.verificacion.bloqueoReclamos, cancelada: true,
+        historial: historialVerif(u.verificacion, { estado: 'cancelada', enviada: u.verificacion.enviada, revisada: ahoraCancel, motivo: motivo }) }, false);
     console.log('[admin] ' + admin.email + ' canceló la identidad de ' + u.email + ' · ' + motivo);
     responder(res, 200, { ok: true });
 };
@@ -774,10 +810,13 @@ RUTAS['POST /api/admin/verificacion/resolver'] = async function (req, res) {
         await liberarDocumentoDe(id);
         await db.conjuntoAgregar(DNI_COLECCION, huella, id);
     }
+    const ahoraRev = Date.now();
+    const motivoRev = b.decision === 'rechazada' ? String(b.motivo || 'No pudimos validar tus fotos.').slice(0, 200) : '';
     const nueva = {
-        estado: b.decision, enviada: u.verificacion.enviada, revisada: Date.now(),
-        motivo: b.decision === 'rechazada' ? String(b.motivo || 'No pudimos validar tus fotos.').slice(0, 200) : '',
-        bloqueoReclamos: !!u.verificacion.bloqueoReclamos
+        estado: b.decision, enviada: u.verificacion.enviada, revisada: ahoraRev,
+        motivo: motivoRev,
+        bloqueoReclamos: !!u.verificacion.bloqueoReclamos,
+        historial: historialVerif(u.verificacion, { estado: b.decision, enviada: u.verificacion.enviada, revisada: ahoraRev, motivo: motivoRev })
     };
     await db.resolverVerificacion(id, nueva, b.decision === 'aprobada');
     console.log('[admin] ' + admin.email + ' ' + b.decision + ' a ' + u.email);
@@ -809,12 +848,19 @@ function resumenCuenta(u) {
 function textoMedida(b) {
     const a = alcanceDe(b);
     if (b.permanente) return 'baneo permanente';
-    const que = a === 'todo' ? 'baneo temporal' : 'suspensión para ' + (a === 'comprar' ? 'comprar' : a === 'vender' ? 'vender' : 'comprar y vender');
+    const que = a === 'todo' ? 'baneo temporal' : 'suspensión para ' + nombresAcciones(accionesDe(b));
     return que + ' hasta el ' + fechaCorta(b.hasta);
 }
 // Todas las cuentas con baneo o suspensión vigente, por categoría y, dentro de cada una, de la más antigua a la más reciente.
-const CATEGORIAS_BANEO = ['permanente', 'temporal', 'vender', 'comprar', 'comprar_vender'];
-function categoriaBaneo(b) { return b.permanente ? 'permanente' : (alcanceDe(b) === 'todo' ? 'temporal' : alcanceDe(b)); }
+const CATEGORIAS_BANEO = ['permanente', 'temporal', 'vender', 'comprar', 'comprar_vender', 'publicar'];
+// Las suspensiones que incluyen posts o comentarios y no tocan comprar ni vender van en la categoría "publicar".
+function categoriaBaneo(b) {
+    if (b.permanente) return 'permanente';
+    const a = alcanceDe(b);
+    if (a === 'todo') return 'temporal';
+    if (a === 'comprar' || a === 'vender' || a === 'comprar_vender') return a;
+    return 'publicar';
+}
 RUTAS['POST /api/admin/baneados'] = async function (req, res) {
     if (!(await soloAdmin(req, res))) return;
     const ahora = Date.now();
@@ -894,11 +940,16 @@ RUTAS['POST /api/admin/cuenta/banear'] = async function (req, res) {
     if (esAdmin(u)) return error(res, 400, 'Una cuenta de administración no se puede banear.');
     const motivo = String(b.motivo || '').replace(/[<>\u0000-\u001f]/g, ' ').trim().slice(0, 300);
     if (motivo.length < 3) return error(res, 400, 'Escribí el motivo (la persona lo va a ver).');
-    const alcance = b.alcance === undefined ? 'todo' : b.alcance;
-    if (['todo', 'comprar', 'vender', 'comprar_vender'].indexOf(alcance) < 0) return error(res, 400, 'Elegí qué se suspende: comprar, vender o ambos.');
+    let alcance = b.alcance === undefined ? 'todo' : b.alcance;
+    if (Array.isArray(b.acciones)) {   // varias acciones a la vez: ["comprar", "vender", "posts", "comentarios"]
+        const ac = ACCIONES_SUSPENSION.filter(function (x) { return b.acciones.indexOf(x) >= 0; });
+        if (!ac.length) return error(res, 400, 'Elegí qué se suspende: comprar, vender, publicar posts o comentar.');
+        alcance = alcanceDe({ alcance: ac.join('+') });
+    }
+    if (!alcanceValido(alcance)) return error(res, 400, 'Elegí qué se suspende: comprar, vender, publicar posts o comentar.');
     let baneo;
     if (b.tipo === 'permanente') {
-        if (alcance !== 'todo') return error(res, 400, 'El baneo permanente es de toda la cuenta. Para suspender solo comprar o vender, elegí "temporal".');
+        if (alcance !== 'todo') return error(res, 400, 'El baneo permanente es de toda la cuenta. Para suspender solo algunas acciones, elegí "temporal".');
         baneo = { permanente: true, hasta: null, motivo: motivo, fecha: Date.now(), por: admin.email, alcance: 'todo' };
     } else if (b.tipo === 'temporal') {
         const dias = Number(b.dias);
@@ -1003,6 +1054,50 @@ RUTAS['POST /api/admin/reportes/objetivo'] = async function (req, res) {
             return { motivo: MOTIVOS_REPORTE[r.motivo] || r.motivo, detalle: r.detalle, por: r.reportanteNombre, fecha: r.fecha, estado: r.estado, resolucion: r.resolucion };
         })
     });
+};
+// ---- MODERACIÓN: borrar lo que publica la gente (post, comentario, publicación) ----
+// Lo borrado queda anotado para que el celular de la persona no lo vuelva a subir sin querer.
+const COLECCION_BORRADOS_MOD = 'moderacionBorrados';
+const NOMBRE_CONTENIDO = { publicacion: 'publicación', post: 'post', comentario: 'comentario' };
+RUTAS['POST /api/admin/contenido/borrar'] = async function (req, res) {
+    const admin = await soloAdmin(req, res);
+    if (!admin) return;
+    const b = await leerJSON(req);
+    const tipo = String(b.tipo || '');
+    const objetivoId = limpiarTextoCorto(b.objetivoId, 60);
+    if (!NOMBRE_CONTENIDO[tipo]) return error(res, 400, 'Eso no se puede borrar desde acá (para un perfil elegí suspender o banear).');
+    if (!objetivoId) return error(res, 400, 'Falta qué borrar.');
+    const motivo = String(b.motivo || '').replace(/[<>\u0000-\u001f]/g, ' ').trim().slice(0, 300);
+    if (motivo.length < 3) return error(res, 400, 'Escribí el motivo (la persona lo va a ver).');
+    let duenoId = '';
+    if (tipo === 'publicacion') {
+        const pub = await db.publicacionPorId(objetivoId);
+        if (!pub) return error(res, 404, 'Esa publicación ya no existe.');
+        duenoId = pub.vendedorId;
+        await db.eliminarPublicacion(objetivoId);
+        await db.conjuntoAgregar(COLECCION_BORRADOS_MOD, 'pub:' + objetivoId, '1');
+        await limpiarMedios(duenoId);
+    } else if (tipo === 'post') {
+        const i = objetivoId.lastIndexOf('_');
+        const fecha = Number(objetivoId.slice(i + 1));
+        const dueno = i > 0 && Number.isFinite(fecha) ? await db.usuarioPorId(objetivoId.slice(0, i)) : null;
+        const portafolio = dueno && dueno.perfil && Array.isArray(dueno.perfil.portafolio) ? dueno.perfil.portafolio : [];
+        if (!dueno || !portafolio.some(function (p) { return p && Number(p.fecha) === fecha; })) return error(res, 404, 'Ese post ya no existe.');
+        duenoId = dueno.id;
+        await db.guardarPerfil(dueno.id, Object.assign({}, dueno.perfil, { portafolio: portafolio.filter(function (p) { return !(p && Number(p.fecha) === fecha); }) }));
+        for (const c of await db.comentariosDePost(objetivoId)) await db.borrarComentarioYRespuestas(c.id);   // se van también sus comentarios
+        await db.conjuntoAgregar(COLECCION_BORRADOS_MOD, 'post:' + objetivoId, '1');
+        await limpiarMedios(dueno.id);
+    } else {
+        const c = await db.comentarioPorId(objetivoId);
+        if (!c) return error(res, 404, 'Ese comentario ya no existe.');
+        duenoId = c.usuarioId;
+        await db.borrarComentarioYRespuestas(c.id);      // se van también sus respuestas
+    }
+    await db.cerrarReportes(tipo, objetivoId, 'resuelto', 'Contenido eliminado');
+    avisarPush(duenoId, '🛡️ Moderación', 'Se eliminó tu ' + NOMBRE_CONTENIDO[tipo] + '. Motivo: ' + motivo, 'moderacion');
+    console.log('[admin] ' + admin.email + ' borró ' + tipo + ' ' + objetivoId + ' · ' + motivo);
+    responder(res, 200, { ok: true });
 };
 RUTAS['POST /api/admin/reportes/descartar'] = async function (req, res) {
     const admin = await soloAdmin(req, res);
@@ -1144,6 +1239,20 @@ RUTAS['POST /api/perfil/guardar'] = async function (req, res) {
         tiendas: e.tiendas && typeof e.tiendas === 'object' && !Array.isArray(e.tiendas) ? e.tiendas : {},
         privacidad: { verPerfil: String(priv.verPerfil || 'todos').slice(0, 20), verTienda: String(priv.verTienda || '').slice(0, 20) }
     };
+    // MODERACIÓN: un post que borró la administración no vuelve a aparecer aunque el celular lo siga teniendo guardado.
+    const portafolioFiltrado = [];
+    for (const p of base.portafolio) {
+        if (p && (await db.conjuntoTiene(COLECCION_BORRADOS_MOD, 'post:' + u.id + '_' + Number(p.fecha), '1'))) continue;
+        portafolioFiltrado.push(p);
+    }
+    base.portafolio = portafolioFiltrado;
+    // MODERACIÓN: con la suspensión para publicar posts no se pueden agregar posts nuevos (el resto del perfil sí se puede editar).
+    const sinPostear = restriccionActiva(u);
+    if (sinPostear && restriccionPublica(u).posts) {
+        const actuales = u.perfil && Array.isArray(u.perfil.portafolio) ? u.perfil.portafolio : [];
+        const hayNuevo = base.portafolio.some(function (p) { return p && !actuales.some(function (a) { return a && Number(a.fecha) === Number(p.fecha); }); });
+        if (hayNuevo) return error(res, 403, textoRestriccion(sinPostear, 'posts'));
+    }
     let perfil;
     try {
         perfil = await limpiarPerfil(base, u.id, { n: 0, max: MAX_MEDIOS_PERFIL }, 0);
@@ -1377,6 +1486,7 @@ RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
 
     const previa = await db.publicacionPorId(id);
     if (previa && previa.vendedorId !== u.id) return error(res, 403, 'Esa publicación no es tuya.');
+    if (!previa && (await db.conjuntoTiene(COLECCION_BORRADOS_MOD, 'pub:' + id, '1'))) return error(res, 403, 'La administración eliminó esta publicación. Si querés publicarla de nuevo, creá una publicación nueva.');
     if (!previa && (await db.publicacionesDeUsuario(u.id)).length >= MAX_PUBLICACIONES_POR_USUARIO) {
         return error(res, 400, 'Llegaste al máximo de publicaciones.');
     }
@@ -2136,6 +2246,8 @@ RUTAS['GET /api/comentarios'] = async function (req, res) {
 RUTAS['POST /api/comentarios/crear'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
     if (!u) return error(res, 401, 'Iniciá sesión para comentar.');
+    const sinComentar = restriccionActiva(u);   // MODERACIÓN: suspendida/o para comentar
+    if (sinComentar && restriccionPublica(u).comentarios) return error(res, 403, textoRestriccion(sinComentar, 'comentarios'));
     const espera = seg.limitar('coment:' + u.id, 30, 10 * 60 * 1000);
     if (espera) return error(res, 429, 'Comentaste muchas veces seguidas. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
     const b = await leerJSON(req);
@@ -2365,6 +2477,8 @@ RUTAS['GET /api/preguntas'] = async function (req, res) {
 RUTAS['POST /api/preguntas/crear'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
     if (!u) return error(res, 401, 'Iniciá sesión para hacerle una pregunta al vendedor.');
+    const sinPreguntar = restriccionActiva(u);   // MODERACIÓN: suspendida/o para comentar y preguntar
+    if (sinPreguntar && restriccionPublica(u).comentarios) return error(res, 403, textoRestriccion(sinPreguntar, 'comentarios'));
     const espera = seg.limitar('pregunta:' + u.id, 10, 10 * 60 * 1000);
     if (espera) return error(res, 429, 'Hiciste muchas preguntas seguidas. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
     const b = await leerJSON(req);
@@ -2385,6 +2499,8 @@ RUTAS['POST /api/preguntas/crear'] = async function (req, res) {
 RUTAS['POST /api/preguntas/responder'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
     if (!u) return error(res, 401, 'No iniciaste sesión.');
+    const sinResponder = restriccionActiva(u);   // MODERACIÓN: suspendida/o para comentar y preguntar
+    if (sinResponder && restriccionPublica(u).comentarios) return error(res, 403, textoRestriccion(sinResponder, 'comentarios'));
     const b = await leerJSON(req);
     const q = await db.preguntaPorId(String(b.id || '').slice(0, 40));
     if (!q) return error(res, 404, 'Esa pregunta ya no existe.');

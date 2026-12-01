@@ -427,3 +427,21 @@ Orden de los botones: **Mi tienda** (se llama **Crear tienda** hasta que se crea
 - Está en `js/10-publicaciones.js` (`pasoPendienteVenderNivan`, `actualizarPanelVenderNivan`), `js/20-mi-tienda.js` y `index.html` (`#listaVenderNivan`, atributo `data-paso`).
 - Ya no existe el cartel "Todavía no cargaste tu tipo de trabajo" en el formulario de publicación.
 
+
+## Fecha exacta de cada verificación (identidad)
+
+- Antes, si a una verificación le faltaba la fecha de revisión (o era 0), la pantalla "Estado de verificación" mostraba "31 dic 1969". Ahora una fecha vacía o 0 nunca se muestra como fecha.
+- Cada vez que se revisa una verificación (aprobada, rechazada o cancelada) se guarda una línea en `verificacion.historial` con las fechas exactas de envío y de revisión (`server.js`: `historialVerif`, `verificacionPublica`). Al volver a enviar se conserva el historial anterior.
+- La pantalla (`js/09-verificacion-cuenta.js`) muestra "Enviada el … · Revisada el …" con día y hora, y debajo el **Historial de verificaciones**.
+- Las verificaciones aprobadas antes de este cambio no tienen la fecha guardada: dicen "Fecha de revisión no registrada" hasta que se vuelvan a verificar. Las cuentas de administración muestran la fecha en que se creó la cuenta.
+- Prueba: `prueba-identidad.js`.
+
+## Moderación: borrar contenido y suspender para publicar / comentar
+
+En la ventana **Moderar** (los botones "Reportar" de las cuentas de administración):
+
+- **Borrar contenido:** el botón "🗑️ Borrar este post / comentario / publicación" elimina lo que se está moderando (pide el motivo, que la persona recibe por aviso al celular si tiene los avisos activados). Borrar un post borra también sus comentarios; borrar un comentario borra sus respuestas. Los reportes de eso quedan "resueltos". Ruta: `POST /api/admin/contenido/borrar`. Los perfiles no se borran desde acá (se suspenden o banean).
+- **No reaparece:** lo borrado queda anotado (`moderacionBorrados`) para que el celular de la persona no lo vuelva a subir: un post borrado se filtra al guardar el perfil y una publicación borrada no se puede guardar de nuevo con el mismo id (puede crear una nueva).
+- **Suspensiones combinables:** se pueden marcar varias a la vez, por X días: 🛒 comprar, 🏷️ vender y publicar productos, 📝 publicar posts, 💬 comentar y hacer preguntas. "Banear para siempre" sigue aparte. El servidor las guarda como `alcance` (`posts`, `comentarios`, `vender+posts`, etc.; `comprar_vender` sigue igual que siempre) y `POST /api/admin/cuenta/banear` acepta `acciones: [...]`.
+- Con "publicar posts" suspendido no puede agregar posts nuevos (sí editar el resto de su perfil); con "comentar" suspendido no puede comentar, responder comentarios ni hacer/responder preguntas de productos. Los productos de quien solo tiene esas dos suspensiones **no se ocultan** (solo se ocultan con "vender" o baneo total).
+- Prueba: `prueba-moderacion.js`.

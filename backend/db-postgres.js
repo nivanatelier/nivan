@@ -383,9 +383,9 @@ async function fijarDesactivada(id, ts) {
 }
 // Ids de las cuentas que hoy están baneadas (permanente, o temporal que todavía no venció).
 // También entran las cuentas desactivadas por su dueña/o: sus publicaciones no se muestran.
-// Cuentas cuyas publicaciones no se muestran: baneo total, o suspensión para vender. Una suspensión solo para comprar no las oculta.
+// Cuentas cuyas publicaciones no se muestran: baneo total, o suspensión para vender. Las suspensiones solo para comprar, publicar posts o comentar no las ocultan.
 async function idsBaneados() {
-    const r = await pool.query("SELECT id FROM usuarios WHERE desactivada IS NOT NULL OR (baneo IS NOT NULL AND COALESCE(baneo->>'alcance', 'todo') <> 'comprar' AND ((baneo->>'permanente') = 'true' OR COALESCE((baneo->>'hasta')::bigint, 0) > $1))", [Date.now()]);
+    const r = await pool.query("SELECT id FROM usuarios WHERE desactivada IS NOT NULL OR (baneo IS NOT NULL AND (COALESCE(baneo->>'alcance', 'todo') = 'todo' OR baneo->>'alcance' LIKE '%vender%') AND ((baneo->>'permanente') = 'true' OR COALESCE((baneo->>'hasta')::bigint, 0) > $1))", [Date.now()]);
     return r.rows.map(function (f) { return f.id; });
 }
 async function dispositivoConocido(id, h) {
