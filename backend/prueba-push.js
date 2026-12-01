@@ -119,6 +119,16 @@ const b64u = function (b) { return Buffer.from(b).toString('base64url'); };
         await pedir('POST', '/api/comentarios/crear', { postId, texto: 'Cuarto' }, B.c);
         await espera(600);
         chk('ya no recibe avisos', recibidos.length === n2);
+
+        console.log('\\nUn celular con varias cuentas');
+        const idB = B.j.usuario.id;
+        await pedir('POST', '/api/push/suscribir', { suscripcion: cel.sub }, A.c);
+        await pedir('POST', '/api/push/suscribir', { suscripcion: cel.sub }, B.c);
+        const n3 = recibidos.filter(x => x.ruta === '/push/a').length;
+        await pedir('POST', '/api/notificaciones/enviar', { lista: [{ para: idA, id: 'N2' + Date.now(), datos: { tipo: 'calificacion', titulo: 'Para Ana', texto: 'Hola Ana' } }] }, B.c);
+        await pedir('POST', '/api/notificaciones/enviar', { lista: [{ para: idB, id: 'N3' + Date.now(), datos: { tipo: 'calificacion', titulo: 'Para Beto', texto: 'Hola Beto' } }] }, A.c);
+        await espera(800);
+        chk('el mismo celular recibe los avisos de las dos cuentas (aunque no estés adentro)', recibidos.filter(x => x.ruta === '/push/a').length === n3 + 2);
     } finally { sv.kill(); falso.close(); }
     console.log(fallos ? '\nFALLARON ' + fallos : '\nTodo bien.'); process.exit(fallos ? 1 : 0);
 })();

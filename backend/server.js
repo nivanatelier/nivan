@@ -1449,8 +1449,11 @@ RUTAS['GET /api/publicaciones'] = async function (req, res) {
 // Se guarda quién la aceptó, cuándo y qué versión (colección "clausulaEnvio", clave = id del usuario). Si cambia el texto, se sube la versión.
 // ------------------------------
 const VERSION_CLAUSULA_ENVIO = 1;
-function gratisDesdeDe(u) { const c = envios.configuracion(); return u && u.pais === 'UY' ? c.UY.gratisDesde : c.AR.gratisDesde; }   // monto de envío gratis según el país de la cuenta
-async function clausulaEnvioAceptada(usuarioId) {
+// País con el que se muestra/cobra algo: el que manda el dispositivo (?pais= o pais en el cuerpo) y, si no, el de la cuenta.
+function paisElegido(u, valor) { const v = String(valor || '').toUpperCase(); return v === 'UY' || v === 'AR' ? v : (u && u.pais === 'UY' ? 'UY' : 'AR'); }
+function gratisDesdeDe(u, pais) { const c = envios.configuracion(); return paisElegido(u, pais) === 'UY' ? c.UY.gratisDesde : c.AR.gratisDesde; }   // monto de envío gratis según el país elegido
+async function clausulaEnvioAceptada(usuarioId, u) {
+    if (u && esAdmin(u)) return true;   // NIVAN es la dueña de la plataforma: las cuentas de administración no firman la cláusula de vendedor
     const f = (await db.conjuntoLeer('clausulaEnvio')).find(function (x) { return x.clave === usuarioId; });
     let o = null;
     try { o = f ? JSON.parse(f.valor) : null; } catch (e) { o = null; }
@@ -1459,16 +1462,17 @@ async function clausulaEnvioAceptada(usuarioId) {
 RUTAS['GET /api/vendedor/clausula-envio'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
     if (!u) return error(res, 401, 'No iniciaste sesión.');
-    responder(res, 200, { ok: true, aceptada: await clausulaEnvioAceptada(u.id), version: VERSION_CLAUSULA_ENVIO, gratisDesde: gratisDesdeDe(u) });
+    responder(res, 200, { ok: true, aceptada: await clausulaEnvioAceptada(u.id, u), version: VERSION_CLAUSULA_ENVIO, gratisDesde: gratisDesdeDe(u, new URL(req.url, 'http://x').searchParams.get('pais')) });
 };
 RUTAS['POST /api/vendedor/clausula-envio'] = async function (req, res) {
     const u = await usuarioDeSesion(req);
     if (!u) return error(res, 401, 'No iniciaste sesión.');
+    if (esAdmin(u)) return responder(res, 200, { ok: true, aceptada: true, version: VERSION_CLAUSULA_ENVIO });
     const b = await leerJSON(req, 2 * 1024);
     if (b.acepto !== true) return error(res, 400, 'Tenés que aceptar la condición para continuar.');
     const f = (await db.conjuntoLeer('clausulaEnvio')).find(function (x) { return x.clave === u.id; });
     if (f) await db.conjuntoQuitar('clausulaEnvio', u.id, f.valor);
-    await db.conjuntoAgregar('clausulaEnvio', u.id, JSON.stringify({ v: VERSION_CLAUSULA_ENVIO, en: Date.now(), gratisDesde: gratisDesdeDe(u), pais: u.pais === 'UY' ? 'UY' : 'AR' }));
+    await db.conjuntoAgregar('clausulaEnvio', u.id, JSON.stringify({ v: VERSION_CLAUSULA_ENVIO, en: Date.now(), gratisDesde: gratisDesdeDe(u, b.pais), pais: paisElegido(u, b.pais) }));
     console.log('[envios] ' + u.email + ' aceptó la cláusula de envío gratis a cargo del vendedor (v' + VERSION_CLAUSULA_ENVIO + ')');
     responder(res, 200, { ok: true, aceptada: true, version: VERSION_CLAUSULA_ENVIO });
 };
@@ -1498,7 +1502,7 @@ RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
     }
 
     // ENVÍOS: el vendedor (Argentina y Uruguay) tiene que haber aceptado que el envío gratis (AR desde $100.000, UY desde $U 1.500) lo cubre él.
-    if (!(await clausulaEnvioAceptada(u.id))) {
+    if (!(await clausulaEnvioAceptada(u.id, u))) {
         return responder(res, 403, { ok: false, clausulaEnvio: true, error: 'Antes de publicar tenés que aceptar la condición de envío gratis a cargo del vendedor.' });
     }
 

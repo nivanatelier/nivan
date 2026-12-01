@@ -35,6 +35,13 @@ const MAX_FOTO = 5 * 1024 * 1024;
 let ctx = null, pagosTemp = null;
 
 function paisDe(v) { return v === 'UY' ? 'UY' : 'AR'; }
+// El país con el que se muestra y se cobra el plan es el que la persona eligió en la app; si no lo manda, el de su cuenta.
+function paisPedido(u, valor) { const v = String(valor || '').toUpperCase(); return v === 'UY' || v === 'AR' ? v : paisDe(u.pais); }
+// Las cuentas de NIVAN (ADMIN_EMAILS) son las dueñas: tienen el plan más completo gratis, en Uruguay y en Argentina, sin vencimiento y sin pagar nunca.
+function esDueno(u) { return !!u && !!ctx && (ctx.adminEmails || []).indexOf(String(u.email || '').toLowerCase()) >= 0; }
+function subDueno(pais) {
+    return { plan: 'destacada', periodo: 'anual', inicio: Date.UTC(2026, 0, 1), vence: Date.UTC(2099, 11, 31), pais: paisDe(pais), pagado: 0, dueno: true };
+}
 function txt(v, max) { return String(v == null ? '' : v).trim().slice(0, max); }
 function montoTxt(pais, n) { return (paisDe(pais) === 'UY' ? '$U ' : '$ ') + Number(n || 0).toLocaleString(paisDe(pais) === 'UY' ? 'es-UY' : 'es-AR'); }
 
@@ -151,7 +158,7 @@ async function vencer(ahora) {
 function vistaPago(p) {
     return { id: p.id, tipo: p.tipo, plan: p.plan, periodo: p.periodo, monto: p.monto, pais: p.pais, estado: p.estado, creado: p.creado, venceEl: p.venceEl, comprobanteEn: p.comprobanteEn || null, motivo: p.motivo || '' };
 }
-function vistaSub(s) { return s ? { plan: s.plan, periodo: s.periodo, inicio: s.inicio, vence: s.vence, pais: s.pais, pagado: s.pagado } : null; }
+function vistaSub(s) { return s ? { plan: s.plan, periodo: s.periodo, inicio: s.inicio, vence: s.vence, pais: s.pais, pagado: s.pagado, dueno: s.dueno === true } : null; }
 
 // ids de los comprobantes de un usuario (para que la limpieza de fotos de server.js no los borre)
 async function mediosDe(usuarioId) {
@@ -174,12 +181,12 @@ function iniciar(contexto, pagos) {
 
     setInterval(function () { vencer().catch(function (e) { console.error('[premium-pagos] error al vencer pagos:', e && e.message); }); }, 10 * 60 * 1000).unref();
 
-    async function estadoDe(u) {
+    async function estadoDe(u, paisElegido) {
         const pagos = (await pagosDe(u.id)).map(function (x) { return x.pago; }).sort(function (a, b) { return b.creado - a.creado; });
         const pendiente = pagos.find(function (p) { return p.estado === 'esperando' || p.estado === 'verificando' || p.estado === 'rechazado'; }) || null;
         const ultimo = pendiente || pagos[0] || null;
-        const pais = paisDe(u.pais);
-        return { ok: true, suscripcion: vistaSub(await subVigente(u.id)), pago: ultimo ? vistaPago(ultimo) : null, cuenta: pagosTemp.datosPais(pais), cobroActivo: pagosTemp.activoPais(pais), horasVencimiento: pagosTemp.HORAS_VENCIMIENTO };
+        const pais = paisPedido(u, paisElegido);
+        return { ok: true, suscripcion: vistaSub(esDueno(u) ? subDueno(pais) : await subVigente(u.id)), pago: ultimo ? vistaPago(ultimo) : null, cuenta: pagosTemp.datosPais(pais), cobroActivo: pagosTemp.activoPais(pais), horasVencimiento: pagosTemp.HORAS_VENCIMIENTO };
     }
 
     // El celular pregunta cuál es su plan (la verdad está acá) y cómo va su pago.
@@ -187,18 +194,19 @@ function iniciar(contexto, pagos) {
         const u = await ctx.usuarioDeSesion(req);
         if (!u) return error(res, 401, 'No iniciaste sesión.');
         await vencer();
-        responder(res, 200, await estadoDe(u));
+        responder(res, 200, await estadoDe(u, new URL(req.url, 'http://x').searchParams.get('pais')));
     };
 
     // Pide un pago: el servidor fija el monto.
     RUTAS['POST /api/premium/solicitar'] = async function (req, res) {
         const u = await ctx.usuarioDeSesion(req);
         if (!u) return error(res, 401, 'No iniciaste sesión.');
-        const pais = paisDe(u.pais);
-        if (!pagosTemp.activoPais(pais)) return error(res, 503, 'El cobro de planes premium todavía no está disponible en tu país.');
         const espera = ctx.seg.limitar('ppsol:' + u.id, 20, 3600 * 1000);
         if (espera) return error(res, 429, 'Demasiados intentos. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
         const b = await ctx.leerJSON(req, 4 * 1024);
+        if (esDueno(u)) return error(res, 409, 'Tu cuenta es de NIVAN: ya tenés todos los planes premium gratis, no hace falta pagar.');
+        const pais = paisPedido(u, b.pais);
+        if (!pagosTemp.activoPais(pais)) return error(res, 503, 'El cobro de planes premium todavía no está disponible en tu país.');
         const tipo = ['contratar', 'renovar', 'mejorar'].indexOf(b.tipo) >= 0 ? b.tipo : '';
         const periodo = b.periodo === 'anual' ? 'anual' : 'mensual';
         if (!tipo) return error(res, 400, 'Datos inválidos.');
@@ -265,6 +273,7 @@ function iniciar(contexto, pagos) {
         const u = await ctx.usuarioDeSesion(req);
         if (!u) return error(res, 401, 'No iniciaste sesión.');
         const b = await ctx.leerJSON(req, 2 * 1024);
+        if (esDueno(u)) return error(res, 409, 'Tu cuenta es de NIVAN: el plan premium es gratis y no se cancela.');
         const sub = await subVigente(u.id);
         await guardarSub(u.id, null);
         if (sub && b.sinUso === true && Number(sub.pagado) > 0) {          // pide reembolso: lo revisa una persona de NIVAN (no se devuelve solo)

@@ -339,7 +339,7 @@ async function conjuntoQuitar(coleccion, clave, valor) {
     if (datos.conjuntos.length !== antes) guardar();
 }
 async function pushGuardar(s, maximo) {
-    datos.push = datos.push.filter(function (p) { return p.endpoint !== s.endpoint; });
+    datos.push = datos.push.filter(function (p) { return !(p.endpoint === s.endpoint && p.usuarioId === s.usuarioId); });
     datos.push.push({ endpoint: s.endpoint, usuarioId: s.usuarioId, p256dh: s.p256dh, auth: s.auth, creado: Date.now() });
     const mios = datos.push.filter(function (p) { return p.usuarioId === s.usuarioId; }).sort(function (a, b) { return b.creado - a.creado; }).slice(maximo);
     if (mios.length) datos.push = datos.push.filter(function (p) { return mios.indexOf(p) < 0; });

@@ -47,6 +47,8 @@ const CAMPO = 'pagoTemporal';                 // campo dentro de pedido.datos
 const REGEX_NUMERO = /^NV-\d{4}-\d{6}$/;
 const REGEX_FOTO = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/;
 const MAX_FOTO = 5 * 1024 * 1024;
+const REGEX_COMP_LIBERACION = /^data:(application\/pdf|image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/;
+const MAX_COMP_LIBERACION = 5 * 1024 * 1024;
 const REGEX_CVU = /^\d{22}$/;
 const REGEX_ALIAS = /^[A-Za-z0-9._\-]{6,40}$/;
 const REGEX_CUENTA_UY = /^[A-Za-z0-9._\- ]{5,60}$/;      // Uruguay: alias o número de cuenta (se acepta con el banco, ej: "BROU 001234567-00001")
@@ -217,7 +219,7 @@ function vista(fila, usuarioId) {
     const copia = Object.assign({}, d);
     const p = Object.assign({}, pt);
     delete p.avisadoAdmin;                                                 // control interno del aviso a administración
-    if (soyComprador) { delete p.cobro; delete p.liberadoMonto; delete p.comisionMonto; delete p.comisionPorcentaje; }   // el CVU del vendedor y la comisión de NIVAN no son asunto del comprador
+    if (soyComprador) { delete p.cobro; delete p.liberadoMonto; delete p.comisionMonto; delete p.comisionPorcentaje; delete p.comprobanteLiberacion; }   // el CVU del vendedor y la comisión de NIVAN no son asunto del comprador
     else {
         delete p.comprobante; delete p.motivo;                             // el comprobante del comprador no es asunto del vendedor
         const dg = desglose(d);                                            // en cambio el vendedor sí tiene que saber cuánto va a recibir y por qué
@@ -366,7 +368,8 @@ function iniciar(contexto) {
         if (!u) return error(res, 401, 'No iniciaste sesión.');
         // Se devuelve la cuenta de cada país; el celular usa la del país del pedido (o la de su cuenta para el checkout).
         // Arriba de todo queda la del país de la cuenta de la persona (lo mismo que antes, para no romper nada).
-        const paisCuenta = paisDe(u.pais);
+        const pedidoPais = new URL(req.url, 'http://x').searchParams.get('pais');
+        const paisCuenta = pedidoPais === 'UY' || pedidoPais === 'AR' ? pedidoPais : paisDe(u.pais);   // el país elegido en la app manda sobre el de la cuenta
         const paises = { AR: datosPais('AR'), UY: datosPais('UY') };
         responder(res, 200, Object.assign({ ok: true, pais: paisCuenta, paises: paises, diasLiberacion: DIAS_LIBERACION, horasVencimiento: HORAS_VENCIMIENTO }, paises[paisCuenta]));
     };
@@ -523,7 +526,7 @@ function iniciar(contexto) {
     // "liberado" = ya le transferimos al vendedor. "devuelto" = le devolvimos el dinero al comprador (por ejemplo si se canceló).
     RUTAS['POST /api/admin/pagos-temporal/cerrar'] = async function (req, res) {
         if (!(await ctx.soloAdmin(req, res))) return;
-        const b = await ctx.leerJSON(req, 10 * 1024);
+        const b = await ctx.leerJSON(req, 8 * 1024 * 1024);
         const accion = b.accion === 'liberado' ? 'liberado' : b.accion === 'devuelto' ? 'devuelto' : '';
         const f = await db.pedidoPorId(txt(b.pedidoId, 60));
         const pt = f && f.datos[CAMPO];
@@ -534,13 +537,27 @@ function iniciar(contexto) {
             const rec = f.datos.reclamo;
             if (rec && typeof rec === 'object' && rec.estado !== 'rechazado' && rec.estado !== 'cancelado' && b.forzar !== true) return error(res, 409, 'El comprador tiene un reclamo (' + txt(rec.estado, 20) + ') sobre este pedido. Revisalo antes de liberar.');
         }
+        let urlComp = '';
+        if (accion === 'liberado' && typeof b.comprobante === 'string' && b.comprobante) {
+            const m = REGEX_COMP_LIBERACION.exec(b.comprobante);
+            if (!m) return error(res, 400, 'El comprobante tiene que ser un PDF o una imagen (JPG, PNG o WebP).');
+            const bytes = Buffer.from(m[2], 'base64');
+            if (!bytes.length || bytes.length > MAX_COMP_LIBERACION) return error(res, 400, 'El archivo es demasiado grande (máximo 5 MB).');
+            if (m[1] === 'application/pdf' && bytes.slice(0, 4).toString() !== '%PDF') return error(res, 400, 'Ese archivo no es un PDF válido.');
+            if (await ctx.almacenLleno()) return error(res, 507, 'Por ahora no se pueden subir más archivos. Probá de nuevo más tarde.');
+            const idComp = crypto.randomBytes(12).toString('hex');
+            await db.conjuntoAgregar(COL_COMP, 'privados', idComp);
+            if (f.vendedorId) await db.conjuntoAgregar(COL_COMP, 'de:' + idComp, f.vendedorId);   // el vendedor puede verlo; el comprador no
+            await db.guardarMedio({ id: idComp, usuarioId: f.vendedorId || f.compradorId, tipo: m[1], b64: m[2], creado: Date.now() });
+            urlComp = '/api/medio/' + idComp;
+        }
         const ahora = Date.now();
-        f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? { liberado: true, liberadoEn: ahora, liberadoMonto: desglose(f.datos).neto, comisionMonto: desglose(f.datos).comision, comisionPorcentaje: COMISION_PORCENTAJE } : { devuelto: true, devueltoEn: ahora });
+        f.datos[CAMPO] = Object.assign({}, pt, accion === 'liberado' ? Object.assign({ liberado: true, liberadoEn: ahora, liberadoMonto: desglose(f.datos).neto, comisionMonto: desglose(f.datos).comision, comisionPorcentaje: COMISION_PORCENTAJE }, urlComp ? { comprobanteLiberacion: urlComp } : {}) : { devuelto: true, devueltoEn: ahora });
         await guardarTodos([f]);
         await db.conjuntoQuitar(COL, 'porLiberar', f.id);
         if (accion === 'liberado' && f.vendedorId) {
             const dg = desglose(f.datos);
-            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos ' + montoTxt(f.pais, dg.neto) + ' por el pedido ' + f.id + '. Productos ' + montoTxt(f.pais, dg.productos) + ' menos ' + montoTxt(f.pais, dg.comision) + ' de comisión de NIVAN (' + COMISION_PORCENTAJE + '%), que es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.' + (dg.envio > 0 ? ' Además te devolvemos ' + montoTxt(f.pais, dg.envio) + ' por el envío que pagaste.' : ''), pedidoId: f.id });
+            await avisar(f.vendedorId, f.compradorId, { tipo: 'venta', icono: '💸', ambito: 'tienda', titulo: 'Te liberamos el dinero', texto: 'Te transferimos ' + montoTxt(f.pais, dg.neto) + ' por el pedido ' + f.id + '. Productos ' + montoTxt(f.pais, dg.productos) + ' menos ' + montoTxt(f.pais, dg.comision) + ' de comisión de NIVAN (' + COMISION_PORCENTAJE + '%), que es lo que NIVAN cobra por cada venta hecha en la app, como figura en los términos y condiciones.' + (dg.envio > 0 ? ' Además te devolvemos ' + montoTxt(f.pais, dg.envio) + ' por el envío que pagaste.' : '') + (urlComp ? ' Podés ver el comprobante de la transferencia en Mis ventas.' : ''), pedidoId: f.id });
         } else if (accion === 'devuelto') {
             await avisar(f.compradorId, f.compradorId, { tipo: 'pedidoEstado', icono: '↩️', ambito: 'personal', titulo: 'Te devolvimos el dinero', texto: 'Te devolvimos el pago del pedido ' + f.id + '.', pedidoId: f.id });
         }
