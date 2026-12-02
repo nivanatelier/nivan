@@ -60,7 +60,7 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: DATOS, items: [{ id: idPub, cantidad: 2, vendedorId: vend.id }] }, comp.c);
     chequear('compra creada', r.e === 200 && r.j.pedidos.length === 1, r.t);
     const ped = r.j.pedidos[0], numero = r.j.numeroPedido;
-    chequear('estado esperando, total 2000 (desde $U 1.500: envío gratis por Correo Uruguayo, lo cubre el vendedor), pago forzado a Transferencia', ped.pagoTemporal && ped.pagoTemporal.estado === 'esperando' && ped.pagoTemporal.totalGrupo === 2000 && ped.pago === 'Transferencia' && ped.envioTipo === 'correo' && ped.envioComprador === 0 && ped.envioCosto === 0 && ped.envioGratis === true && ped.envio === 'Correo Uruguayo', ped);
+    chequear('estado esperando, total 2000 (desde $U 1.500: envío gratis a sucursal de Correo Uruguayo, lo cubre el vendedor), pago forzado a Transferencia', ped.pagoTemporal && ped.pagoTemporal.estado === 'esperando' && ped.pagoTemporal.totalGrupo === 2000 && ped.pago === 'Transferencia' && ped.envioTipo === 'sucursal' && ped.envioComprador === 0 && ped.envioCosto === 0 && ped.envioGratis === true && ped.envio === 'Sucursal', ped);
     r = await get('/api/pedidos', vend.c);
     chequear('la vendedora todavía NO ve el pedido', r.e === 200 && r.j.pedidos.length === 0, r.t);
     r = await get('/api/pedidos', comp.c);

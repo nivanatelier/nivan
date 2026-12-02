@@ -1,4 +1,4 @@
-// Prueba de los ENVÍOS de Argentina y Uruguay (Uruguay: Correo Uruguayo $U 210, gratis desde $U 1.500): Argentina: envío gratis desde $100.000 (lo cubre el vendedor), costo a sucursal ($16.000) y a domicilio ($18.000),
+// Prueba de los ENVÍOS de Argentina y Uruguay (Uruguay: Correo Uruguayo a sucursal o a domicilio, $U 210, gratis desde $U 1.500): Argentina: envío gratis desde $100.000 (lo cubre el vendedor), costo a sucursal ($16.000) y a domicilio ($18.000),
 // y la devolución del envío al vendedor cuando se le libera el pago. Levantá el servidor con el pago por transferencia activado:
 //   ADMIN_EMAILS=admin@gmail.com ADMIN_CLAVE=ClaveDelPanel123 NIVAN_DATOS=/tmp/otra PAGO_TEMP_ALIAS=nivan.pagos PAGO_TEMP_CVU=0000003100012345678901 node server.js
 // y corré:  ADMIN_CLAVE=ClaveDelPanel123 node prueba-envios.js
@@ -120,16 +120,23 @@ const DATOS = { nombre: 'Cliente Uno', email: 'cliente@gmail.com', telefono: '+5
     chequear('sin método → 400', r.e === 400, r.t);
     chequear('y no se creó ningún pedido', (await get('/api/pedidos', comp.c)).j.pedidos.length === antes, antes);
 
-    console.log('Uruguay: envío fijo por Correo Uruguayo');
-    r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Retiro' }), items: [item(U1, v1, 2)] }, comp.c);
+    console.log('Uruguay: Correo Uruguayo, a sucursal o a domicilio');
+    r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Sucursal' }), items: [item(U1, v1, 2)] }, comp.c);
     p = r.j.pedidos && r.j.pedidos[0];
-    chequear('2.000 (desde $U 1.500): envío gratis, Correo Uruguayo, lo cubre el vendedor (envioCosto 0, aprox 210)', r.e === 200 && p.total === 2000 && p.envio === 'Correo Uruguayo' && p.envioTipo === 'correo' && p.envioComprador === 0 && p.envioCosto === 0 && p.envioAprox === 210 && p.envioGratis === true, r.t);
-    r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Retiro' }), items: [item(U1, v1, 1)] }, comp.c);
-    p = r.j.pedidos && r.j.pedidos[0];
-    chequear('1.000 (menos de $U 1.500): paga el envío fijo de $U 210, total 1.210, y se le devuelve al vendedor', r.e === 200 && p.total === 1210 && p.envioTipo === 'correo' && p.envioComprador === 210 && p.envioCosto === 210 && p.envioGratis === false, r.t);
+    chequear('2.000 (desde $U 1.500) a sucursal: envío gratis, lo cubre el vendedor (envioCosto 0, aprox 210)', r.e === 200 && p.total === 2000 && p.envio === 'Sucursal' && p.envioTipo === 'sucursal' && p.envioComprador === 0 && p.envioCosto === 0 && p.envioAprox === 210 && p.envioGratis === true, r.t);
     r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Domicilio' }), items: [item(U1, v1, 2)] }, comp.c);
     p = r.j.pedidos && r.j.pedidos[0];
-    chequear('da igual lo que mande la app (Domicilio): sigue siendo Correo Uruguayo', r.e === 200 && p.total === 2000 && p.envioTipo === 'correo', r.t);
+    chequear('2.000 a domicilio: envío gratis y queda como domicilio', r.e === 200 && p.total === 2000 && p.envio === 'Domicilio' && p.envioTipo === 'domicilio' && p.envioGratis === true, r.t);
+    r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Retiro' }), items: [item(U1, v1, 1)] }, comp.c);
+    p = r.j.pedidos && r.j.pedidos[0];
+    chequear('1.000 (menos de $U 1.500) con \"Retiro\" (app vieja) = sucursal: paga $U 210, total 1.210, y se le devuelve al vendedor', r.e === 200 && p.total === 1210 && p.envioTipo === 'sucursal' && p.envioComprador === 210 && p.envioCosto === 210 && p.envioGratis === false, r.t);
+    r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Domicilio' }), items: [item(U1, v1, 1)] }, comp.c);
+    p = r.j.pedidos && r.j.pedidos[0];
+    chequear('1.000 a domicilio: paga $U 210, total 1.210', r.e === 200 && p.total === 1210 && p.envioTipo === 'domicilio' && p.envioComprador === 210 && p.envioCosto === 210 && p.envioGratis === false, r.t);
+    const antesUY = (await get('/api/pedidos', comp.c)).j.pedidos.length;
+    r = await post('/api/pedidos/crear', { pais: 'UY', datos: Object.assign({}, DATOS, { envio: 'Teletransporte' }), items: [item(U1, v1, 1)] }, comp.c);
+    chequear('un método inventado en Uruguay → 400', r.e === 400 && /sucursal|domicilio/i.test(r.j.error || ''), r.t);
+    chequear('y no se creó ningún pedido en Uruguay', (await get('/api/pedidos', comp.c)).j.pedidos.length === antesUY, antesUY);
 
     console.log('Lo que se le libera al vendedor (productos − comisión + envío)');
     r = await get('/api/pagos-temporal/datos', comp.c);

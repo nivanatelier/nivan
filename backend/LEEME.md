@@ -311,6 +311,7 @@ Archivos: `stock.js` (lógica), `db-archivo.js` y `db-postgres.js` (`publicacion
 El método de envío dejó de ser solo una etiqueta: ahora tiene costo y se le reconoce al vendedor. Por ahora solo Argentina (Uruguay queda como estaba, sin costo de envío).
 
 - **El comprador elige** envío a una **sucursal** de la empresa de envíos o a su **domicilio**.
+- Al vendedor se le deja elegir la empresa de envíos, pero en el pedido y en el aviso de pago confirmado se le **recomienda Andreani** (sus precios suelen ser mejores).
 - **Envío gratis desde $100.000** en productos, ya con el cupón descontado. Se mira **por pedido** (cada vendedor despacha su propio paquete). Si no llega, el comprador paga el envío (**$16.000 a sucursal, $18.000 a domicilio**) y se suma al total que transfiere a NIVAN.
 - **El vendedor ve qué envío eligió el comprador** y lo paga él a la empresa que prefiera. Si el comprador pagó el envío (pedido de menos de $100.000), **NIVAN se lo devuelve junto con el pago de la venta** cuando se lo libera (a los 30 días, después de que todo salió bien): el monto aproximado del tipo de envío elegido; si al vendedor le sale más barato, se queda con la diferencia. **Si el envío fue gratis (pedido de $100.000 o más), lo cubre el vendedor y NIVAN NO se lo devuelve.**
 - **Cuenta que se le transfiere** = productos − comisión del 15% + envío que se le devuelve (0 si el envío fue gratis). **La comisión se calcula solo sobre los productos**, no sobre el envío. El panel de pagos (`/admin-pagos.html`) y los avisos al vendedor muestran ese desglose.
@@ -394,14 +395,16 @@ Código: `backend/devoluciones.js`, panel `admin-reclamos.html` y `js/02-pedidos
 - Un reclamo abierto (cualquiera menos `rechazado` o `cancelado`) frena la liberación del dinero al vendedor en el panel de pagos y no entra en el aviso de pagos listos para liberar.
 - Cuando se aprueba una devolución, el reembolso al comprador y la liberación del dinero siguen siendo manuales desde `admin-pagos.html`.
 
-## Envío en Uruguay (Correo Uruguayo)
+## Envío en Uruguay (Correo Uruguayo: a sucursal o a domicilio)
 
-- Uruguay tiene un solo envío, por **Correo Uruguayo**, de **$U 210** fijos (se cambia con la variable `ENVIO_UY_CORREO` en Render). No hay elección de sucursal/domicilio.
+- En Uruguay el envío es siempre por **Correo Uruguayo**, y el comprador elige si lo recibe **en una sucursal de Correo Uruguayo** o **en su domicilio** (igual que en Argentina, pero con una sola empresa).
+- Hoy las dos opciones cuestan **$U 210**. Se pueden separar sin tocar código con las variables `ENVIO_UY_SUCURSAL` y `ENVIO_UY_DOMICILIO` en Render. Si no están definidas, valen las dos lo que diga `ENVIO_UY_CORREO` (nombre anterior de la variable, por defecto 210).
 - **Envío gratis desde $U 1.500** en productos por pedido (ya con el cupón descontado; se cambia con `ENVIO_UY_GRATIS_DESDE`). Igual que en Argentina, lo cubre el vendedor: NIVAN no se lo devuelve. Por eso en Uruguay el vendedor también tiene que aceptar la cláusula de envío gratis antes de crear su tienda o publicar (el servidor responde 403 con `clausulaEnvio: true` si falta).
-- Si el pedido no llega a $U 1.500, lo paga el comprador (se suma al total que transfiere a NIVAN) y NIVAN se lo devuelve al vendedor junto con el pago de la venta. La comisión se calcula solo sobre los productos.
-- Al vendedor se le avisa (en el pedido y en el aviso de pago confirmado) que despache por Correo Uruguayo: con otra empresa puede salirle más caro y NIVAN solo reconoce $U 210.
-- Los pedidos de Uruguay hechos antes de este cambio quedan como estaban (sin envío).
-- El servidor ignora lo que mande la app como método de envío en Uruguay: siempre es Correo Uruguayo a $U 210 (gratis desde $U 1.500). Código: `backend/envios.js` y `js/43-envios.js`.
+- Si el pedido no llega a $U 1.500, lo paga el comprador (se suma al total que transfiere a NIVAN) y NIVAN se lo devuelve al vendedor junto con el pago de la venta, según el tipo elegido. La comisión se calcula solo sobre los productos.
+- Al vendedor se le avisa (en el pedido y en el aviso de pago confirmado) qué tipo de envío eligió el comprador y que despache por Correo Uruguayo: con otra empresa puede salirle más caro y NIVAN solo reconoce el monto del envío elegido.
+- Si el comprador no elige sucursal o domicilio (o manda un valor inválido), el servidor responde 400 y no se crea el pedido. La app vieja que mandaba `Retiro` se toma como sucursal.
+- Los pedidos de Uruguay hechos cuando el envío era único (`envioTipo: "correo"`) se siguen mostrando como "Envío por Correo Uruguayo". Los nuevos quedan como `sucursal` o `domicilio`.
+- Código: `backend/envios.js` (cálculo) y `js/43-envios.js` (lo que ve el comprador y el vendedor).
 
 ## Verificación de identidad: documento repetido, motivos y borrado automático
 
