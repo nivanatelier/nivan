@@ -2260,7 +2260,7 @@ a.etiquetaNivan, a.etiquetaNivan:visited { color:#4DA3FF; -webkit-text-fill-colo
     position: relative;
     display: flex;
     flex-direction: column;
-    background: #364958;
+    background: #000;
     border-radius: 12px;
     overflow: hidden;
     box-shadow: 0 3px 10px rgba(0,0,0,0.08);
@@ -2496,7 +2496,7 @@ a.etiquetaNivan, a.etiquetaNivan:visited { color:#4DA3FF; -webkit-text-fill-colo
         .producto button {
     width: 100%;
     border: none;
-    background: #111;
+    background: #26262b;
     color: white;
     border-radius: 7px;
     cursor: pointer;
@@ -5634,11 +5634,10 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     box-shadow: 0 0 12px rgba(176, 38, 255, 0.55), 0 0 22px rgba(255, 46, 147, 0.28);
     animation: oficialNivanBrillo 3.2s ease-in-out infinite;
 }
-/* Fondo: degradado violeta que se mueve y brilla, igual que el tilde verificado (negro → violeta → destello → negro) */
+/* Fondo: el mismo de las demás publicaciones (negro). Lo oficial lo marcan el marco magenta que brilla y las letras. */
 .producto.productoOficialNivan {
-    background: linear-gradient(135deg, #3b3553 0%, #433b5d 35%, #4a3d62 50%, #433b5d 65%, #3b3553 100%);
-    background-size: 300% 300%;
-    animation: oficialNivanColor 3.2s linear infinite, oficialNivanBrillo 3.2s ease-in-out infinite;
+    background: #000;
+    animation: oficialNivanBrillo 3.2s ease-in-out infinite;
 }
 .producto.productoOficialNivan .productoInfo h3,
 .producto.productoOficialNivan .productoInfo .precio { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
@@ -5689,46 +5688,65 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     .tarjetaPostTextoNivan.tarjetaOficialNivan::after { animation: none; }
 }
 
-/* Aviso "Nueva colección disponible ya" (Home): turquesa brillante, distinto del violeta/magenta de las tarjetas oficiales
-   para que resalte. El mismo color lo usa el botón "Colección NIVAN" del Panel de Vendedor. */
-.avisoNuevoOficialNivan {
+/* Aviso "Nueva colección disponible ya" (Home) y botón "Colección NIVAN" del Panel de Vendedor:
+   fondo gris con un marco blanco brillante cuya luz gira alrededor. */
+.avisoNuevoOficialNivan,
+.listaVender button.botonColeccionNivan {
     position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border: 0;
+    border-radius: 12px;
+    cursor: pointer;
+    color: #fff;
+    -webkit-text-fill-color: #fff;
+    text-shadow: none;
+    background: #3d3d42;
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.35), 0 0 18px rgba(255, 255, 255, 0.18);
+}
+.avisoNuevoOficialNivan::before,
+.listaVender button.botonColeccionNivan::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    top: 50%;
+    left: 50%;
+    width: 200%;
+    aspect-ratio: 1 / 1;
+    background: conic-gradient(from 0deg, rgba(255, 255, 255, 0.4) 0deg, rgba(255, 255, 255, 0.4) 200deg, #ffffff 320deg, rgba(255, 255, 255, 0.4) 360deg);
+    transform: translate(-50%, -50%) rotate(0deg);
+    animation: marcoGiratorioNivan 3s linear infinite;
+}
+.avisoNuevoOficialNivan::after,
+.listaVender button.botonColeccionNivan::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 2px;
+    border-radius: 10px;
+    background: #3d3d42;
+}
+@keyframes marcoGiratorioNivan {
+    from { transform: translate(-50%, -50%) rotate(0deg); }
+    to   { transform: translate(-50%, -50%) rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .avisoNuevoOficialNivan::before,
+    .listaVender button.botonColeccionNivan::before { animation: none; }
+}
+.avisoNuevoOficialNivan {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     margin: 0 0 14px;
     padding: 14px 16px;
-    border-radius: 12px;
-    overflow: hidden;
-    cursor: pointer;
-    color: #04211f;
-    -webkit-text-fill-color: #04211f;
-    background: linear-gradient(135deg, #12b5a6 0%, #2dd4bf 45%, #7df3e1 70%, #2dd4bf 100%);
-    background-size: 300% 300%;
-    border: 1px solid rgba(255, 255, 255, 0.7);
-    box-shadow: 0 0 12px rgba(45, 212, 191, 0.55), 0 0 22px rgba(45, 212, 191, 0.25);
-    animation: oficialNivanColor 4s linear infinite, avisoNuevoTurquesaBrillo 3.2s ease-in-out infinite;
-}
-@keyframes avisoNuevoTurquesaBrillo {
-    0%, 100% { box-shadow: 0 0 8px rgba(45, 212, 191, 0.45), 0 0 16px rgba(45, 212, 191, 0.20); }
-    50%      { box-shadow: 0 0 16px rgba(45, 212, 191, 0.85), 0 0 30px rgba(125, 243, 225, 0.45); }
 }
 .avisoNuevoOficialTexto { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; text-shadow: none; }
 .avisoNuevoOficialTexto strong { font-size: 15px; font-weight: 800; }
-.avisoNuevoOficialTexto span { font-size: 12px; font-weight: 600; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.avisoNuevoOficialCerrar { flex: 0 0 auto; width: 30px; height: 30px; border: none; border-radius: 50%; background: rgba(4, 33, 31, 0.8); color: #fff; -webkit-text-fill-color: #fff; font-size: 14px; cursor: pointer; position: relative; z-index: 2; }
-@media (prefers-reduced-motion: reduce) { .avisoNuevoOficialNivan { animation: none; } }
+.avisoNuevoOficialTexto span { font-size: 12px; font-weight: 600; opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avisoNuevoOficialCerrar { flex: 0 0 auto; width: 30px; height: 30px; border: none; border-radius: 50%; background: rgba(0, 0, 0, 0.35); color: #fff; -webkit-text-fill-color: #fff; font-size: 14px; cursor: pointer; position: relative; z-index: 2; }
 
 /* COLECCIÓN NIVAN: el botón del Panel de Vendedor (solo cuentas oficiales) va de otro color, y la sección con los outfits. */
-.listaVender button.botonColeccionNivan {
-    background: linear-gradient(135deg, #12b5a6 0%, #2dd4bf 50%, #7df3e1 100%);
-    border: 1px solid rgba(255, 255, 255, .7);
-    color: #04211f;
-    -webkit-text-fill-color: #04211f;
-    text-shadow: none;
-    font-weight: 800;
-    letter-spacing: .3px;
-    box-shadow: 0 0 12px rgba(45, 212, 191, .5);
-}
+.listaVender button.botonColeccionNivan { font-weight: 800; letter-spacing: .3px; }
 .sinOutfitsColeccionNivan { text-align: center; color: #d7dadc; padding: 40px 20px; font-size: 14px; }
