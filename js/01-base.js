@@ -161,17 +161,17 @@
         const ocultar = function() { caja.style.display = "none"; caja.innerHTML = ""; };
         let ultimo = null;
         productos.forEach(function(p) {
-            if (!p || !p.fechaCreacion || !esProductoOficialNivan(p)) return;
+            if (!p || !p.fechaCreacion || p.coleccionNivan !== true || p.activo === false) return;   // solo outfits de la Colección NIVAN
             if (!ultimo || p.fechaCreacion > ultimo.fechaCreacion) ultimo = p;
         });
         if (!ultimo || (Date.now() - ultimo.fechaCreacion) > DURACION_AVISO_NUEVO_NIVAN) return ocultar();
         let cerrado = "";
         try { cerrado = localStorage.getItem(CLAVE_AVISO_NUEVO_CERRADO) || ""; } catch (e) {}
         if (cerrado === String(ultimo.id)) return ocultar();
-        caja.innerHTML = `<div class="avisoNuevoOficialTexto"><strong>✨ Nueva colección disponible ya</strong><span>${escaparHTMLNivan(ultimo.nombre || "")}</span></div>`
+        caja.innerHTML = `<div class="avisoNuevoOficialTexto"><strong>✨ Nueva colección disponible ya</strong><span>${escaparHTMLNivan(ultimo.nombre || "Mirá los outfits de NIVAN")}</span></div>`
             + `<button type="button" class="avisoNuevoOficialCerrar" aria-label="Cerrar aviso">✕</button>`;
         caja.style.display = "";
-        caja.onclick = function() { abrirProducto(ultimo.id); };
+        caja.onclick = function() { if (typeof abrirColeccionNivan === "function") abrirColeccionNivan(); else abrirProducto(ultimo.id); };   // lleva a la Colección NIVAN
         caja.querySelector(".avisoNuevoOficialCerrar").onclick = function(ev) {
             ev.stopPropagation();
             try { localStorage.setItem(CLAVE_AVISO_NUEVO_CERRADO, String(ultimo.id)); } catch (e) {}
@@ -275,6 +275,9 @@
         // y "Recomendados para vos" intercalados. Antes de limpiar la grilla
         // se devuelven al depósito para no perderlos.
         const esHomeCompleto = idContenedor === "productos" && lista === productos;
+
+        // Los outfits de la Colección NIVAN solo se muestran en su propia sección (js/45-coleccion-nivan.js).
+        if (idContenedor !== "productosColeccionNivan") lista = lista.filter(function(p) { return !(p && p.coleccionNivan); });
 
         // Las tiendas con plan "Tienda destacada" salen primero en el Home y en la búsqueda rápida.
         if (idContenedor === "productos") lista = priorizarDestacadosNivan(lista);

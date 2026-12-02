@@ -782,7 +782,7 @@ function renderizarFeedNivan() {
     document.getElementById("feedTabVendidos").classList.toggle("activo", feedNivanActual === "vendidos");
     document.getElementById("feedTabTendencia").classList.toggle("activo", feedNivanActual === "tendencia");
 
-    const conDato = productos.map(function(p) {
+    const conDato = productos.filter(function(p) { return !p.coleccionNivan; }).map(function(p) {
         return {
             producto: p,
             valor: feedNivanActual === "vendidos" ? obtenerCantidadVentasProducto(p) : obtenerPuntajeTendencia(p.id)
@@ -1096,6 +1096,7 @@ function obtenerRecomendadosParaVos(maximo) {
     if (!hayDatos) return { sinDatos: true, lista: [] };
 
     const lista = productos.filter(function(p) {
+        if (p.coleccionNivan) return false;
         if (comprados.includes(p.id)) return false;
         if (usuarioActual && p.vendedorId === usuarioActual.id) return false;
         return true;

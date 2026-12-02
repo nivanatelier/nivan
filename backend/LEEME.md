@@ -448,3 +448,15 @@ En la ventana **Moderar** (los botones "Reportar" de las cuentas de administraci
 - **Suspensiones combinables:** se pueden marcar varias a la vez, por X días: 🛒 comprar, 🏷️ vender y publicar productos, 📝 publicar posts, 💬 comentar y hacer preguntas. "Banear para siempre" sigue aparte. El servidor las guarda como `alcance` (`posts`, `comentarios`, `vender+posts`, etc.; `comprar_vender` sigue igual que siempre) y `POST /api/admin/cuenta/banear` acepta `acciones: [...]`.
 - Con "publicar posts" suspendido no puede agregar posts nuevos (sí editar el resto de su perfil); con "comentar" suspendido no puede comentar, responder comentarios ni hacer/responder preguntas de productos. Los productos de quien solo tiene esas dos suspensiones **no se ocultan** (solo se ocultan con "vender" o baneo total).
 - Prueba: `prueba-moderacion.js`.
+
+
+## Colección NIVAN (outfits completos)
+
+- Es una sección aparte para colgar **outfits completos que inspiren a la gente**. Se pueden **comprar** como cualquier prenda (carrito, stock, envío, pago por transferencia y comisión funcionan igual), pero **solo las cuentas oficiales de NIVAN (la de Argentina y la de Uruguay) pueden publicar ahí**.
+- "Cuenta oficial" = la que tiene la insignia de NIVAN: `nivanatelier@gmail.com` más las que se sumen con la variable `INSIGNIA_EMAILS` en Render (separadas por coma). Para la cuenta de Uruguay, agregá su email a `INSIGNIA_EMAILS`.
+- **Panel de Vendedor**: solo las cuentas oficiales ven el botón **✨ Colección NIVAN** (de otro color). Ahí pueden crear un outfit nuevo (el formulario es el de siempre, pero queda en la colección), ver la colección como la ve la gente y editar/pausar/eliminar desde *Mis publicaciones*.
+- **Seguridad**: la marca `coleccionNivan` de cada publicación la decide el servidor (`/api/publicaciones/guardar`): si la cuenta no tiene la insignia, se borra. Nadie más puede publicar ni pisar un outfit.
+- Los outfits **no aparecen** en el Home, el buscador, los recomendados ni en el perfil de la tienda: viven solo en la Colección NIVAN.
+- El aviso **"✨ Nueva colección disponible ya"** del Home aparece cuando una cuenta oficial publica un outfit nuevo (dura 48 horas o hasta que se cierra) y **lleva a la Colección NIVAN**.
+- Cada país ve los outfits de su propia cuenta oficial (como el resto de las publicaciones).
+- Código: `js/45-coleccion-nivan.js` (pantallas y botón), `js/01-base.js` (aviso y filtro del Home), `backend/server.js` (control de quién puede publicar). Pruebas: `prueba-coleccion.js` (servidor, con `INSIGNIA_EMAILS=oficial.coleccion@gmail.com`) y `prueba-coleccion-app.js` (app).

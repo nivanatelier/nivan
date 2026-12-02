@@ -525,6 +525,9 @@ function renderizarEstadisticasVentaNivan() {
 }
 
 function abrirCrearPublicacion() {
+    // COLECCIÓN NIVAN: solo si se llegó desde el botón de la Colección (js/45-coleccion-nivan.js); en cualquier otro caso es una publicación normal.
+    window.__crearEnColeccionNivan = window.__abriendoOutfitNivan === true;
+    window.__abriendoOutfitNivan = false;
     if (!usuarioActual) {
         alert("Iniciá sesión o creá tu cuenta primero.");
         abrirCuenta();
@@ -2151,6 +2154,7 @@ function publicarProducto() {
         activo: true,
         // Se usa para la etiqueta automática "Nuevo" en la tarjeta.
         fechaCreacion: Date.now(),
+        coleccionNivan: (window.__crearEnColeccionNivan === true && typeof esCuentaOficialNivan === "function" && esCuentaOficialNivan()) ? true : undefined,   // Colección NIVAN: el servidor lo vuelve a comprobar
         tiposTrabajoTienda: usuarioActual.tiposTrabajo || [],
         categoria: categoria,
         imagen: foto,
@@ -2170,6 +2174,7 @@ function publicarProducto() {
     };
 
     productos.push(nuevoProducto);
+    window.__crearEnColeccionNivan = false;
 
     const publicaciones = obtenerPublicacionesNivan();
     publicaciones.push(nuevoProducto);

@@ -29,7 +29,7 @@ async function apiNivan(ruta, cuerpo) {
         if (datos.ok === undefined) datos.ok = r.ok;
         if (!datos.ok && !datos.error) datos.error = "Error del servidor (" + r.status + ").";
         if (datos.usuario && datos.usuario.id && (ruta === "/api/yo" || ruta === "/api/login" || ruta === "/api/registro" || ruta === "/api/recuperar/restablecer")) {
-            estadoCuentaNivan = { id: datos.usuario.id, admin: !!datos.usuario.admin, restriccion: datos.usuario.restriccion || null };
+            estadoCuentaNivan = { id: datos.usuario.id, admin: !!datos.usuario.admin, insignia: !!datos.usuario.insignia, restriccion: datos.usuario.restriccion || null };
         }
         datos.estado = r.status;
         return datos;

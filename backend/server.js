@@ -1517,6 +1517,8 @@ RUTAS['POST /api/publicaciones/guardar'] = async function (req, res) {
     }
     datos.vendedorId = u.id;
     datos.pais = entrada.pais === 'UY' ? 'UY' : 'AR';
+    // COLECCIÓN NIVAN: solo las cuentas oficiales de NIVAN (las de la insignia, AR y UY) pueden publicar ahí. Para cualquier otra cuenta la marca se borra.
+    if (tieneInsignia(u) && entrada.coleccionNivan === true) datos.coleccionNivan = true; else delete datos.coleccionNivan;
     // TALLES: los escribe la vendedora (hasta 20 letras cada uno, sin repetir, máximo 30). Se limpian acá porque después se muestran a los compradores.
     if (Array.isArray(datos.talles)) {
         const vistos = {};
