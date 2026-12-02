@@ -1,6 +1,7 @@
 // NIVAN · Service worker: la app abre rápido y muestra algo aunque no haya internet.
 // Al cambiar archivos de la app, subí el número de VERSION para que todos reciban lo nuevo.
-const VERSION = 'nivan-v97';
+const VERSION = 'nivan-v99';
+const ESTADO = 'nivan-estado';   // guarda qué cuenta está abierta en la app (no se borra al cambiar de versión)
 const BASICOS = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 // Guarda la pantalla de inicio SOLO si es de verdad la de Nivan. Si el servidor está despertando (Render gratis),
@@ -23,7 +24,7 @@ self.addEventListener('install', function (e) {
 });
 self.addEventListener('activate', function (e) {
     e.waitUntil(caches.keys().then(function (ks) {
-        return Promise.all(ks.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); }));
+        return Promise.all(ks.filter(function (k) { return k !== VERSION && k !== ESTADO; }).map(function (k) { return caches.delete(k); }));
     }).then(function () { return self.clients.claim(); }));
 });
 self.addEventListener('fetch', function (e) {
@@ -55,13 +56,27 @@ self.addEventListener('fetch', function (e) {
     }));
 });
 
+// La app avisa qué cuenta tiene abierta, para saber si un aviso es de esa cuenta o de otra.
+self.addEventListener('message', function (e) {
+    const m = e.data;
+    if (!m || m.tipo !== 'nivanUsuario') return;
+    e.waitUntil(caches.open(ESTADO).then(function (c) { return c.put('/__usuario', new Response(String(m.id || ''))); }).catch(function () {}));
+});
+async function cuentaAbierta() {
+    try { const c = await caches.open(ESTADO); const r = await c.match('/__usuario'); return r ? await r.text() : ''; } catch (x) { return ''; }
+}
+
 // ---- Avisos push: llegan aunque la app esté cerrada ----
 self.addEventListener('push', function (e) {
     let d = {};
     try { d = e.data ? e.data.json() : {}; } catch (x) {}
-    e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (cs) {
-        // Si la app está abierta y a la vista, ya muestra la novedad ella misma: no se duplica con un cartel.
-        if (cs.some(function (c) { return c.visibilityState === 'visible'; })) return;
+    e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async function (cs) {
+        // Si la app está abierta y a la vista en la MISMA cuenta a la que va el aviso, ya muestra la novedad ella misma.
+        // Si el aviso es de otra cuenta (estás dentro de la cuenta B y le escriben a la A), sí se muestra el cartel.
+        if (cs.some(function (c) { return c.visibilityState === 'visible'; })) {
+            const abierta = await cuentaAbierta();
+            if (!d.para || !abierta || String(d.para) === abierta) return;
+        }
         // Puntito en el ícono de la app (si el celular lo permite) hasta que se abra y se lean las novedades.
         try { if (self.navigator && self.navigator.setAppBadge) self.navigator.setAppBadge(); } catch (x) {}
         return self.registration.showNotification(d.titulo || 'Nivan', {
