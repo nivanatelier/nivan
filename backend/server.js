@@ -2413,7 +2413,7 @@ function avisarPush(usuarioId, titulo, texto, etiqueta) {
     (async function () {
         if (seg.limitar('pushpara:' + usuarioId, 40, 10 * 60 * 1000)) return;          // tope por persona, para no inundar un celular
         const subs = await db.pushDeUsuario(usuarioId);
-        const aviso = { titulo: textoPlanoPush(titulo, 80) || 'Nivan', texto: textoPlanoPush(texto, 140), etiqueta: String(etiqueta || 'nivan').slice(0, 40), url: '/' };
+        const aviso = { titulo: textoPlanoPush(titulo, 80) || 'Nivan', texto: textoPlanoPush(texto, 140), etiqueta: String(etiqueta || 'nivan').slice(0, 40), url: '/', para: String(usuarioId) };
         for (const s of subs) {
             const r = await push.enviar(s, aviso);
             if (r.estado === 404 || r.estado === 410) await db.pushBorrar(s.endpoint);    // el celular ya no los recibe (desinstaló o revocó el permiso)

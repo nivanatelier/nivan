@@ -100,7 +100,7 @@
         const boton = function (texto, fn, claro) {
             const b = document.createElement("button");
             b.type = "button"; b.textContent = texto; b.onclick = fn;
-            b.style.cssText = "margin-top:8px;padding:9px 14px;border-radius:10px;border:0;font-size:14px;cursor:pointer;" + (claro ? "background:transparent;color:inherit;text-decoration:underline;padding-left:0;" : "background:#fff;color:#111;font-weight:600;");
+            b.style.cssText = "margin-top:8px;padding:9px 14px;border-radius:10px;border:0;font-size:14px;cursor:pointer;" + (claro ? "background:transparent;color:inherit;text-decoration:underline;padding-left:0;" : "background:#fff;color:#111;-webkit-text-fill-color:#111;text-shadow:none;font-weight:600;");
             return b;
         };
         const linea = function (t) { const p = document.createElement("div"); p.textContent = t; return p; };
@@ -122,8 +122,7 @@
             c.appendChild(linea("• Si instalaste Nivan: Ajustes del celular → Aplicaciones → Nivan → Notificaciones → activar."));
             c.appendChild(boton("Ya los permití", function () { location.reload(); }, false));
         } else if (Notification.permission === "granted" && !apagado()) {
-            c.appendChild(linea("✅ Avisos activados en este celular: te avisamos de mensajes, preguntas, comentarios y pedidos aunque la app esté cerrada."));
-            c.appendChild(boton("Desactivar avisos", desactivar, true));
+            c.style.display = "none";
         } else {
             c.appendChild(linea("🔔 Activá los avisos para enterarte al instante de mensajes, preguntas, comentarios y pedidos, aunque la app esté cerrada."));
             c.appendChild(boton("Activar avisos en este celular", activar, false));
@@ -146,9 +145,19 @@
     let ultimo = null;
     function vigilar() {
         const id = yo();
-        if (id !== ultimo) { ultimo = id; usuarioSuscripto = null; mantener(); }
+        if (id !== ultimo) { ultimo = id; usuarioSuscripto = null; avisarCuenta(id); mantener(); }
+    }
+    // El service worker necesita saber qué cuenta está abierta para mostrar los avisos de las otras cuentas.
+    function avisarCuenta(id) {
+        try {
+            if (!soporta) return;
+            navigator.serviceWorker.ready.then(function (reg) {
+                const sw = navigator.serviceWorker.controller || reg.active;
+                if (sw) sw.postMessage({ tipo: "nivanUsuario", id: id || "" });
+            }).catch(function () {});
+        } catch (e) {}
     }
     window.addEventListener("load", function () { setTimeout(function () { vigilar(); mantener(); }, 1200); });
     setInterval(vigilar, 2500);
-    document.addEventListener("visibilitychange", function () { if (!document.hidden) mantener(); });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) { avisarCuenta(yo()); mantener(); } });
 })();
