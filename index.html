@@ -1371,6 +1371,8 @@
     <!-- Pasos para empezar a vender: 1) Mi tienda (se llama "Crear tienda" hasta que la creás) · 2) Mi tipo de trabajo · 3) Crear publicación nueva.
          Mientras falte un paso, los botones de los pasos siguientes se ven grises y no abren nada (data-paso, ver actualizarPanelVenderNivan). -->
     <div class="listaVender" id="listaVenderNivan">
+        <!-- Solo lo ven las cuentas oficiales de NIVAN (AR y UY): js/45-coleccion-nivan.js lo muestra o lo oculta. -->
+        <button type="button" id="botonColeccionNivanVender" class="botonColeccionNivan" style="display:none;" onclick="abrirGestionColeccionNivan()">✨ Colección NIVAN</button>
         <button type="button" id="botonPasoTiendaNivan" onclick="abrirMiTiendaNivan()">🏪 Mi tienda</button>
         <button type="button" data-paso="tipo" onclick="irATipoTrabajo()">🧵 Mi tipo de trabajo</button>
         <button type="button" data-paso="todo" onclick="abrirCrearPublicacion()">🧾 Crear publicación nueva</button>
@@ -2739,6 +2741,7 @@
 <script src="js/42-pagos-temporal.js"></script>   <!-- PAGOS-TEMPORAL -->
 <script src="js/43-envios.js"></script>   <!-- ENVÍOS -->
 <script src="js/44-clausula-envio.js"></script>   <!-- ENVÍOS: cláusula del envío gratis a cargo del vendedor -->
+<script src="js/45-coleccion-nivan.js"></script>   <!-- COLECCIÓN NIVAN -->
 <script>
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () { navigator.serviceWorker.register("/sw.js").catch(function () {}); });
