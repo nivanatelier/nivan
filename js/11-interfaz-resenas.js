@@ -1386,7 +1386,7 @@ function abrirProducto(id) {
                 <div class="compraProtegidaNivan">
                     <strong>🛡️ Compra protegida</strong>
                     <p>Si no llega como esperabas podés solicitar una devolución o reembolso.</p>
-                    <small>Cubre prendas con fallas o distintas de lo publicado. No cubre arrepentimiento ni prendas a medida.</small>
+                    <small>Cubre prendas con fallas o distintas de lo publicado. No cubre arrepentimiento de prendas a medida.</small>
                 </div>
 
                 <div class="avisoTipoVentaDetalle">${obtenerTextoTipoVentaPublicacion(producto)}</div>

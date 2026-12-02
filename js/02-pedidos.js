@@ -376,6 +376,7 @@ function actualizarBadgeNotificaciones() {
 
     if (!usuarioActual) {
         badge.classList.remove("visible");
+        ponerPuntoIconoNivan(0);
         return;
     }
 
@@ -389,6 +390,15 @@ function actualizarBadgeNotificaciones() {
     } else {
         badge.classList.remove("visible");
     }
+    ponerPuntoIconoNivan(noLeidas);
+}
+
+// Puntito (o número) en el ícono de la app instalada, mientras haya novedades sin leer.
+function ponerPuntoIconoNivan(cantidad) {
+    try {
+        if (cantidad > 0 && navigator.setAppBadge) navigator.setAppBadge(cantidad);
+        else if (cantidad <= 0 && navigator.clearAppBadge) navigator.clearAppBadge();
+    } catch (e) {}
 }
 
 // ---- Botones en los avisos de compra: charlar con el vendedor, devolución y reembolso ----
@@ -503,9 +513,9 @@ function eliminarNotificacion(evento, idNotificacion) {
 }
 
 // Pide confirmación antes de borrar todo, porque no se puede deshacer.
-function confirmarEliminarTodasLasNotificaciones() {
+async function confirmarEliminarTodasLasNotificaciones() {
     if (!usuarioActual) return;
-    if (!confirm("¿Borrar todas las notificaciones? Esta acción no se puede deshacer.")) return;
+    if (!await confirmarNivan("¿Borrar todas las notificaciones? Esta acción no se puede deshacer.")) return;
     eliminarTodasLasNotificaciones();
 }
 
@@ -1108,12 +1118,12 @@ function hablarConNivanReclamoNivan(idPedido) {
 }
 
 // El comprador cancela su devolución mientras siga abierta.
-function cancelarReclamoNivan(idPedido) {
+async function cancelarReclamoNivan(idPedido) {
     if (!usuarioActual) return;
     const pedidos = obtenerPedidosNivan();
     const p = pedidos.find(function(x) { return x.id === idPedido; });
     if (!p || !p.reclamo || p.compradorId !== usuarioActual.id || ESTADOS_ABIERTOS_RECLAMO_NIVAN.indexOf(p.reclamo.estado) === -1) return;
-    if (!confirm("¿Cancelás la devolución? Ya no se va a revisar y no podés volver a pedirla para este pedido.")) return;
+    if (!await confirmarNivan("¿Cancelás la devolución? Ya no se va a revisar y no podés volver a pedirla para este pedido.")) return;
 
     p.reclamo.estado = "cancelado";
     p.reclamo.historial = (p.reclamo.historial || []).concat([{ estado: "cancelado", fecha: Date.now() }]);
@@ -1158,19 +1168,19 @@ function cambiarEstadoReclamoNivan(idPedido, estadoActual, nuevoEstado, respuest
     renderizarMisVentas();
 }
 
-function responderReclamoNivan(idPedido, decision) {
+async function responderReclamoNivan(idPedido, decision) {
     if (decision === "aprobado") {
         cambiarEstadoReclamoNivan(idPedido, "solicitado", "aprobado", "", { icono: "✅", titulo: "Aceptaron tu solicitud" });
         return;
     }
 
-    const motivo = prompt("¿Por qué la rechazás? (opcional)\nSi la rechazás, el reclamo pasa a NIVAN para que lo revise.", "");
+    const motivo = await preguntarNivan("¿Por qué la rechazás? (opcional)\nSi la rechazás, el reclamo pasa a NIVAN para que lo revise.", "", { multilinea: true });
     if (motivo === null) return;
     cambiarEstadoReclamoNivan(idPedido, "solicitado", "rechazado", motivo.trim(), { icono: "❌", titulo: "Rechazaron tu devolución: la revisa NIVAN" });
 }
 
-function completarReclamoNivan(idPedido) {
-    if (!confirm("¿Confirmás que ya reembolsaste al comprador?")) return;
+async function completarReclamoNivan(idPedido) {
+    if (!await confirmarNivan("¿Confirmás que ya reembolsaste al comprador?")) return;
     cambiarEstadoReclamoNivan(idPedido, "aprobado", "completado", null, { icono: "💸", titulo: "Te reembolsaron" });
 }
 

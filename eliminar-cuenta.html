@@ -20,11 +20,24 @@ button{margin-top:20px;padding:12px 18px;font-size:16px;cursor:pointer}
 <button id="btn" type="button">Eliminar mi cuenta</button>
 <div id="msg" role="status"></div>
 <script>
+function confirmarCartel(texto) {
+    return new Promise(function (res) {
+        var o = document.createElement("div");
+        o.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px;z-index:9";
+        var c = document.createElement("div");
+        c.style.cssText = "background:#1c1c1c;color:#fff;border-radius:14px;padding:22px;max-width:340px;width:100%;text-align:center";
+        var p = document.createElement("p"); p.textContent = texto; p.style.margin = "0 0 18px";
+        var f = document.createElement("div"); f.style.cssText = "display:flex;gap:10px";
+        function b(t, bg, v) { var x = document.createElement("button"); x.type = "button"; x.textContent = t; x.style.cssText = "flex:1;margin:0;padding:11px;border:0;border-radius:8px;font-weight:700;cursor:pointer;background:" + bg + ";color:" + (bg === "#333" ? "#fff" : "#111"); x.onclick = function () { o.remove(); res(v); }; return x; }
+        f.appendChild(b("Cancelar", "#333", false)); f.appendChild(b("Eliminar", "#ff6b6b", true));
+        c.appendChild(p); c.appendChild(f); o.appendChild(c); document.body.appendChild(o);
+    });
+}
 document.getElementById("btn").addEventListener("click", async function () {
     var msg = document.getElementById("msg"), btn = this;
     var email = document.getElementById("email").value.trim(), password = document.getElementById("pass").value;
     if (!email || !password) { msg.textContent = "Completá email y contraseña."; return; }
-    if (!confirm("¿Seguro? La cuenta se borra definitivamente.")) return;
+    if (!await confirmarCartel("¿Seguro? La cuenta se borra definitivamente.")) return;
     btn.disabled = true; msg.textContent = "Procesando...";
     try {
         var r = await fetch("/api/eliminar-cuenta", { method: "POST", credentials: "same-origin",

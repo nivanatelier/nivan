@@ -97,10 +97,10 @@ function seguirUsuarioNivan(claveObjetivo) {
     refrescarVistasSeguidoresNivan();
 }
 
-function dejarDeSeguirNivan(claveObjetivo) {
+async function dejarDeSeguirNivan(claveObjetivo) {
     if (!usuarioActual || !claveObjetivo) return;
 
-    if (!confirm("¿Dejar de seguir a " + nombreUsuarioSeguidoresNivan(claveObjetivo) + "?")) return;
+    if (!await confirmarNivan("¿Dejar de seguir a " + nombreUsuarioSeguidoresNivan(claveObjetivo) + "?")) return;
 
     if (!permitirAccionSeguirNivan(claveObjetivo)) return;
 
@@ -113,10 +113,10 @@ function dejarDeSeguirNivan(claveObjetivo) {
 }
 
 // Quita a alguien de los seguidores de la cuenta cuya lista está abierta.
-function quitarSeguidorNivan(claveSeguidor) {
+async function quitarSeguidorNivan(claveSeguidor) {
     if (!usuarioActual || !claveSeguidor) return;
 
-    if (!confirm("¿Quitar a " + nombreUsuarioSeguidoresNivan(claveSeguidor) + " de tus seguidores? No le avisamos.")) return;
+    if (!await confirmarNivan("¿Quitar a " + nombreUsuarioSeguidoresNivan(claveSeguidor) + " de tus seguidores? No le avisamos.")) return;
 
     const claveDuenio = (idListaSeguidoresNivan && datosClaveCuentaNivan(idListaSeguidoresNivan).id === usuarioActual.id)
         ? idListaSeguidoresNivan

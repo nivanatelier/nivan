@@ -2371,13 +2371,39 @@ a.etiquetaNivan, a.etiquetaNivan:visited { color:#4DA3FF; -webkit-text-fill-colo
     white-space: nowrap;
 }
 
-.badgeDestacado.nuevo {
-    background:#30865B;
-    border-radius: 28px;
-    outline: none;
-  -webkit-text-fill-color: #fff;
-  box-shadow:  0 2px 8px rgba(0,0,0,.7);
+/* Sello "Nuevo": letra cursiva tipo tapa de revista. Posición final: abajo a la derecha de la foto. */
+.selloNuevoNivan {
+    position: absolute;
+    left: calc(100% - 10px);
+    top: calc(100% - 8px);
+    transform: translate(-100%, -100%) rotate(-7deg);
+    z-index: 3;
+    padding: 2px 4px;
+    font-family: 'Bodoni Moda', serif;
+    font-style: italic;
+    font-weight: 600;
+    font-size: 26px;
+    line-height: 1;
+    letter-spacing: .5px;
+    color: #fff;
+    -webkit-text-fill-color: #fff;
+    text-shadow: 0 1px 3px rgba(0,0,0,.95), 0 0 10px rgba(0,0,0,.7), 0 0 14px rgba(214,140,255,.55);
+    pointer-events: none;
+    white-space: nowrap;
 }
+.selloNuevoNivan.animar {
+    animation: selloNuevoEntrada 2.6s cubic-bezier(.22,.8,.3,1) .4s both;
+}
+@keyframes selloNuevoEntrada {
+    0%   { left: 50%; top: 50%; transform: translate(-50%, -50%) scale(3.2) rotate(-22deg); opacity: 0; }
+    9%   { left: 50%; top: 50%; transform: translate(-50%, -50%) scale(1.75) rotate(-12deg); opacity: 1;
+           text-shadow: 0 1px 3px rgba(0,0,0,.95), 0 0 18px rgba(255,255,255,.95), 0 0 30px rgba(214,140,255,.95); }
+    15%  { left: 50%; top: 50%; transform: translate(-50%, -50%) scale(2.0) rotate(-10deg); }
+    22%  { left: 50%; top: 50%; transform: translate(-50%, -50%) scale(1.85) rotate(-10deg); }
+    50%  { left: 50%; top: 50%; transform: translate(-50%, -50%) scale(1.85) rotate(-10deg); opacity: 1; }
+    100% { left: calc(100% - 10px); top: calc(100% - 8px); transform: translate(-100%, -100%) scale(1) rotate(-7deg); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .selloNuevoNivan.animar { animation: none; } }
 
 .badgeDestacado.ultimaUnidad {
     background:#863130;

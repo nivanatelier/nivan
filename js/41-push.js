@@ -117,7 +117,10 @@
 
         c.style.display = "block";
         if (Notification.permission === "denied") {
-            c.appendChild(linea("🔕 Los avisos están bloqueados en este navegador. Para recibirlos, permitilos desde los ajustes del sitio y volvé a abrir la app."));
+            c.appendChild(linea("🔕 Los avisos están bloqueados en este celular. Para recibirlos:"));
+            c.appendChild(linea("• En Chrome: tocá el candado (o ⋮ → Información del sitio) junto a la dirección → Permisos → Notificaciones → Permitir."));
+            c.appendChild(linea("• Si instalaste Nivan: Ajustes del celular → Aplicaciones → Nivan → Notificaciones → activar."));
+            c.appendChild(boton("Ya los permití", function () { location.reload(); }, false));
         } else if (Notification.permission === "granted" && !apagado()) {
             c.appendChild(linea("✅ Avisos activados en este celular: te avisamos de mensajes, preguntas, comentarios y pedidos aunque la app esté cerrada."));
             c.appendChild(boton("Desactivar avisos", desactivar, true));

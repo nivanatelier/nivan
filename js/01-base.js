@@ -244,15 +244,24 @@
             badges.push('<span class="badgeDestacado tiendaDestacada">Publicidad</span>');
         }
 
+        // "Nuevo" va como sello en letra cursiva (sin cartel): al abrir la app entra desde el medio de la foto y se acomoda abajo a la derecha.
+        let sello = "";
         if (esProductoNuevo(producto)) {
-            badges.push('<span class="badgeDestacado nuevo">Nuevo</span>');
+            sello = `<span class="selloNuevoNivan${selloNuevoDebeAnimarNivan() ? " animar" : ""}">Nuevo</span>`;
         }
 
         if (producto.stock === 1) {
             badges.push('<span class="badgeDestacado ultimaUnidad">Última unidad</span>');
         }
 
-        return badges.length ? `<div class="etiquetasDestacadas">${badges.join("")}</div>` : "";
+        return sello + (badges.length ? `<div class="etiquetasDestacadas">${badges.join("")}</div>` : "");
+    }
+
+    // La animación del sello se ve al entrar a la app: las tarjetas que se dibujan en los primeros segundos la hacen; después quedan quietas.
+    let selloNuevoDesdeNivan = 0;
+    function selloNuevoDebeAnimarNivan() {
+        if (!selloNuevoDesdeNivan) selloNuevoDesdeNivan = Date.now();
+        return Date.now() - selloNuevoDesdeNivan < 4000;
     }
 
     // COMPONENTE / MOSTRAR PRODUCTOS

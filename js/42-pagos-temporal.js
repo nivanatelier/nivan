@@ -240,8 +240,8 @@
     // ---- Acciones ----
     window.copiarPagoTemporalNivan = function (texto) {
         const listo = function () { aviso("Copiado: " + texto); };
-        if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(texto).then(listo, function () { prompt("Copiá este dato:", texto); }); return; }
-        prompt("Copiá este dato:", texto);
+        if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(texto).then(listo, function () { preguntarNivan("Copiá este dato:", texto); }); return; }
+        preguntarNivan("Copiá este dato:", texto);
     };
 
     // Achica la foto (las del celular pesan varios MB) y la convierte en JPG.

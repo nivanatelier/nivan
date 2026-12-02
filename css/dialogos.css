@@ -1,0 +1,57 @@
+/* Carteles propios de la app (js/00-dialogos.js): reemplazan a alert / confirm / prompt del navegador. */
+.overlayDialogoNivan {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, .65);
+}
+.cajaDialogoNivan {
+    background: #1c1c1c;
+    color: #fff;
+    border-radius: 14px;
+    padding: 22px;
+    width: 100%;
+    max-width: 340px;
+    max-height: 85vh;
+    overflow-y: auto;
+    text-align: center;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+.mensajeDialogoNivan {
+    margin: 0 0 18px;
+    font-size: 15px;
+    line-height: 1.45;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+.campoDialogoNivan {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: -6px 0 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #444;
+    background: #111;
+    color: #fff;
+    font-size: 15px;
+    font-family: inherit;
+    resize: none;
+}
+.botonesDialogoNivan { display: flex; gap: 10px; }
+.botonesDialogoNivan button {
+    flex: 1;
+    padding: 11px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    font-weight: bold;
+    font-size: 14px;
+}
+.botonDialogoCancelar { background: #333; color: #fff; }
+.botonDialogoAceptar { background: #89A6B8; color: #111; }
+.botonDialogoAceptar.peligro { background: #ff6b6b; color: #111; }

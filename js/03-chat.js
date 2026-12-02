@@ -750,7 +750,7 @@ function abrirChatDePedidoNivan(idPedido) {
 // ambito: perfil de la OTRA persona al que le escribís ("tienda" | "personal").
 // lados: { idPersona: "tienda" | "personal" } si el chat ya tiene sus perfiles definidos
 // (chat existente o pedido). Si no, tu lado es el perfil que estés usando ahora.
-function abrirChatNivan(idVendedor, idComprador, contexto, ambito, lados) {
+async function abrirChatNivan(idVendedor, idComprador, contexto, ambito, lados) {
     if (!usuarioActual) return;
     if (idVendedor === idComprador) return;
     if (usuarioActual.id !== idVendedor && usuarioActual.id !== idComprador) return;
@@ -782,7 +782,7 @@ function abrirChatNivan(idVendedor, idComprador, contexto, ambito, lados) {
             crearChatVacioNivan(idVendedor, idComprador, ladosChatNivan);
         const nombreOtroBloqueadoNivan = obtenerNombreParticipanteChatNivan(chatTempBloqueadoNivan, idOtraPersonaChatNivan, usuariosChatBloqueadoNivan);
 
-        const confirmadoDesbloqueoNivan = confirm(
+        const confirmadoDesbloqueoNivan = await confirmarNivan(
             `¿Desbloquear a ${nombreOtroBloqueadoNivan}? Vas a poder volver a chatear y ver su perfil.`
         );
         if (!confirmadoDesbloqueoNivan) return;
@@ -1096,7 +1096,7 @@ function eliminarMensajeParaTodosNivan(idMensaje) {
 
 // Eliminar uno o varios chats solo para mí: la otra persona los sigue viendo.
 // Si después llegan mensajes nuevos, el chat vuelve a aparecer solo con esos.
-function eliminarChatsNivan(ids, mensajeConfirmacion) {
+async function eliminarChatsNivan(ids, mensajeConfirmacion) {
     if (!usuarioActual || !ids || !ids.length) return;
 
     const chats = obtenerChatsNivan();
@@ -1107,7 +1107,7 @@ function eliminarChatsNivan(ids, mensajeConfirmacion) {
     });
     if (!validos.length) return;
 
-    if (!confirm(mensajeConfirmacion)) return;
+    if (!await confirmarNivan(mensajeConfirmacion)) return;
 
     const ahora = Date.now();
     let lista = chats;

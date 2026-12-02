@@ -231,7 +231,7 @@ function tarjetaLiberar(p, ahora) {
         if (p.envioReconocido > 0) {
             // ENVÍOS: la comisión es solo sobre los productos; además se le devuelve el envío que pagó el vendedor.
             div.appendChild(detalle("Total que pagó el comprador " + plata(p.pais, p.total) + " · productos " + plata(p.pais, p.productos) + " − comisión de NIVAN " + p.comisionPorcentaje + "% (" + plata(p.pais, p.comision) + ") + envío " + plata(p.pais, p.envioReconocido)));
-            div.appendChild(detalle("📦 Envío " + (p.envioTipo === "correo" ? "por Correo Uruguayo" : p.envioTipo === "sucursal" ? "a sucursal" : "a domicilio") + (p.envioGratis ? " — gratis para el comprador: lo cubre NIVAN" : " — lo pagó el comprador")));
+            div.appendChild(detalle("📦 Envío " + (p.envioTipo === "correo" ? "por Correo Uruguayo" : (p.envioTipo === "sucursal" ? "a sucursal" : "a domicilio") + (p.pais === "UY" ? " (Correo Uruguayo)" : "")) + (p.envioGratis ? " — gratis para el comprador: lo cubre NIVAN" : " — lo pagó el comprador")));
         } else {
             div.appendChild(detalle("Total del pedido " + plata(p.pais, p.total) + " − comisión de NIVAN " + p.comisionPorcentaje + "% (" + plata(p.pais, p.comision) + ")"));
         }

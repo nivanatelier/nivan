@@ -727,7 +727,7 @@ async function desactivarCuentaNivan() {
     try {
         const r = await confirmarIdentidadNivan();
         if (!r.ok) { alert(r.mensaje); return; }
-        if (!confirm("¿Desactivar tu cuenta? Vamos a cerrar tu sesión.")) return;
+        if (!await confirmarNivan("¿Desactivar tu cuenta? Vamos a cerrar tu sesión.")) return;
 
         const id = usuarioActual.id;
         const password = (document.getElementById("cuentaPassConfirmNivan") || {}).value || "";
@@ -793,7 +793,7 @@ async function programarEliminacionCuentaNivan() {
     try {
         const r = await confirmarIdentidadNivan();
         if (!r.ok) { alert(r.mensaje); return; }
-        if (!confirm("¿Seguro? Tu cuenta se va a borrar definitivamente ahora y no se puede deshacer.")) return;
+        if (!await confirmarNivan("¿Seguro? Tu cuenta se va a borrar definitivamente ahora y no se puede deshacer.")) return;
 
         const id = usuarioActual.id;
         const usuario = obtenerUsuarioPorIdNivan(id);

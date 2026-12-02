@@ -306,10 +306,10 @@ function hayBloqueoEntreNivan(idA, idB) {
     return ((todos[idA] || []).indexOf(idB) !== -1) || ((todos[idB] || []).indexOf(idA) !== -1);
 }
 
-function bloquearUsuarioNivan(idUsuario, nombreUsuario) {
+async function bloquearUsuarioNivan(idUsuario, nombreUsuario) {
     if (!usuarioActual || !idUsuario) return;
 
-    const confirmado = confirm(
+    const confirmado = await confirmarNivan(
         `¿Bloquear a ${nombreUsuario || "este usuario"}? No van a poder chatear ni ver el perfil el uno del otro.`
     );
     if (!confirmado) return;
@@ -1465,9 +1465,9 @@ function alternarCuponActivoNivan(idCupon) {
     renderizarMisCuponesNivan();
 }
 
-function eliminarCuponNivan(idCupon) {
+async function eliminarCuponNivan(idCupon) {
     if (!usuarioActual) return;
-    if (!confirm("¿Eliminar este cupón? Los compradores que lo tengan guardado ya no van a poder usarlo.")) return;
+    if (!await confirmarNivan("¿Eliminar este cupón? Los compradores que lo tengan guardado ya no van a poder usarlo.")) return;
 
     const cupones = obtenerCuponesNivan().filter(function(c) {
         return !(c.id === idCupon && c.vendedorId === usuarioActual.id);

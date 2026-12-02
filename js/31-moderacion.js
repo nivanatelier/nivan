@@ -181,7 +181,7 @@
         if (c.baneo) {
             const quitar = el("button", "modSecundario", "Quitar la medida actual");
             quitar.onclick = async function () {
-                if (!confirm("¿Quitar la medida a " + c.nombre + "?")) return;
+                if (!await confirmarNivan("¿Quitar la medida a " + c.nombre + "?")) return;
                 const q = await apiNivan("/api/admin/cuenta/desbanear", { usuarioId: c.id });
                 if (q.estado === 423) return pintarClave();
                 if (!q.ok) { alert(q.error || "No se pudo."); return; }
@@ -267,7 +267,7 @@
                 const lista = elegidas.map(function (x) { return nombres[x]; });
                 pregunta = "¿Suspender a " + c.nombre + " para " + (lista.length > 1 ? lista.slice(0, -1).join(", ") + " y " + lista[lista.length - 1] : lista[0]) + " por " + n + " día(s)?";
             }
-            if (!confirm(pregunta)) return;
+            if (!await confirmarNivan(pregunta)) return;
             aplicar.disabled = true;
             const q = await apiNivan("/api/admin/cuenta/banear", cuerpo);
             aplicar.disabled = false;
@@ -286,7 +286,7 @@
             borrar.onclick = async function () {
                 const txtMotivo = motivo.value.trim();
                 if (txtMotivo.length < 3) { error.textContent = "Escribí el motivo arriba (la persona lo va a ver) para poder borrar."; motivo.focus(); return; }
-                if (!confirm("¿Borrar este " + nombreCosa + " de " + c.nombre + "? No se puede deshacer.")) return;
+                if (!await confirmarNivan("¿Borrar este " + nombreCosa + " de " + c.nombre + "? No se puede deshacer.")) return;
                 borrar.disabled = true;
                 const q = await apiNivan("/api/admin/contenido/borrar", { tipo: objetivo.tipo, objetivoId: objetivo.id, motivo: txtMotivo });
                 borrar.disabled = false;
@@ -304,7 +304,7 @@
         if (pendientes) {
             const descartar = el("button", "modSecundario", "Descartar los reportes (no hace falta tomar medidas)");
             descartar.onclick = async function () {
-                if (!confirm("¿Descartar los reportes pendientes sin tomar ninguna medida?")) return;
+                if (!await confirmarNivan("¿Descartar los reportes pendientes sin tomar ninguna medida?")) return;
                 const q = await apiNivan("/api/admin/reportes/descartar", { tipo: objetivo.tipo, objetivoId: objetivo.id });
                 if (q.estado === 423) return pintarClave();
                 if (!q.ok) { error.textContent = q.error || "No se pudo."; return; }

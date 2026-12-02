@@ -1,6 +1,6 @@
 // NIVAN · Service worker: la app abre rápido y muestra algo aunque no haya internet.
 // Al cambiar archivos de la app, subí el número de VERSION para que todos reciban lo nuevo.
-const VERSION = 'nivan-v89';
+const VERSION = 'nivan-v96';
 const BASICOS = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 // Guarda la pantalla de inicio SOLO si es de verdad la de Nivan. Si el servidor está despertando (Render gratis),
@@ -62,8 +62,10 @@ self.addEventListener('push', function (e) {
     e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (cs) {
         // Si la app está abierta y a la vista, ya muestra la novedad ella misma: no se duplica con un cartel.
         if (cs.some(function (c) { return c.visibilityState === 'visible'; })) return;
+        // Puntito en el ícono de la app (si el celular lo permite) hasta que se abra y se lean las novedades.
+        try { if (self.navigator && self.navigator.setAppBadge) self.navigator.setAppBadge(); } catch (x) {}
         return self.registration.showNotification(d.titulo || 'Nivan', {
-            body: d.texto || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
+            body: d.texto || '', icon: '/icons/icon-192.png', badge: '/icons/badge-96.png',
             tag: d.etiqueta || 'nivan', renotify: true, data: { url: d.url || '/' }
         });
     }));

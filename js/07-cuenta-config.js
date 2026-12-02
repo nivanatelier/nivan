@@ -766,7 +766,7 @@ async function completarInicioSesionNivan(usuario) {
         const pregunta = eliminando
             ? "Tu cuenta está programada para eliminarse el " + new Date(usuario.eliminacionProgramada).toLocaleDateString("es-AR") + ". ¿Querés cancelar la eliminación y recuperarla?"
             : "Tu cuenta está desactivada. ¿Querés reactivarla?";
-        if (!confirm(pregunta)) {
+        if (!await confirmarNivan(pregunta, { aceptar: "Reactivar" })) {
             apiNivan("/api/logout", {});   // no la reactiva: se cierra la sesión que acaba de abrir el servidor
             mostrarLogin();
             return;
@@ -938,7 +938,7 @@ function renderizarConfigLateral() {
 
     if (pie) {
         pie.innerHTML = usuarioActual
-            ? `<button type="button" class="botonCerrarSesionConfigLateral" onclick="if (cerrarSesion()) cerrarPerfilLateral();">← Cerrar sesión</button>`
+            ? `<button type="button" class="botonCerrarSesionConfigLateral" onclick="cerrarSesion().then(function (ok) { if (ok) cerrarPerfilLateral(); })">← Cerrar sesión</button>`
             : "";
     }
 }
@@ -1147,12 +1147,12 @@ function elegirPaisNivan(pais) {
 }
 
 // Desde Configuración: cambia de país y recarga la app con el otro catálogo.
-function cambiarPaisNivan(pais) {
+async function cambiarPaisNivan(pais) {
     if (!PAISES_NIVAN[pais]) return;
     if (pais === (paisNivan() || "AR")) return;
 
     const d = PAISES_NIVAN[pais];
-    const ok = confirm(
+    const ok = await confirmarNivan(
         "¿Cambiar a " + d.nombre + "?\n\n" +
         "Vas a ver solo publicaciones de " + d.nombre + " en " + d.moneda.toLowerCase() + "."
     );
@@ -1399,8 +1399,8 @@ function hacerPredeterminadaDireccionNivan(id) {
     if (guardarDireccionesDelPaisNivan(lista)) abrirDireccionesEnvioNivan();
 }
 
-function borrarDireccionNivan(id) {
-    if (!confirm("¿Borrar esta dirección?")) return;
+async function borrarDireccionNivan(id) {
+    if (!await confirmarNivan("¿Borrar esta dirección?")) return;
     const lista = obtenerDireccionesNivan().filter(function(d) { return d.id !== id; });
     normalizarPredeterminadoNivan(lista, null);
     if (guardarDireccionesDelPaisNivan(lista)) abrirDireccionesEnvioNivan();
@@ -1644,10 +1644,10 @@ function hacerPredeterminadoMetodoPagoNivan(id) {
     if (escribirGuardadosNivan("MetodosPago", lista)) abrirMetodosPagoNivan();
 }
 
-function borrarMetodoPagoNivan(id) {
+async function borrarMetodoPagoNivan(id) {
     const m = obtenerMetodosPagoNivan().find(function(x) { return x.id === id; });
     if (!m) return;
-    if (!confirm("¿Borrar " + textoMetodoPagoNivan(m) + "?")) return;
+    if (!await confirmarNivan("¿Borrar " + textoMetodoPagoNivan(m) + "?")) return;
     const lista = obtenerMetodosPagoNivan().filter(function(x) { return x.id !== id; });
     normalizarPredeterminadoNivan(lista, null);
     if (escribirGuardadosNivan("MetodosPago", lista)) abrirMetodosPagoNivan();
@@ -2208,9 +2208,9 @@ function abrirHistorialLoginNivan() {
     document.getElementById("overlayPrivacidadNivan").classList.add("abierto");
 }
 
-function borrarHistorialLoginNivan() {
+async function borrarHistorialLoginNivan() {
     if (!usuarioActual) return;
-    if (!confirm("¿Borrar el historial de inicios de sesión de tu cuenta?")) return;
+    if (!await confirmarNivan("¿Borrar el historial de inicios de sesión de tu cuenta?")) return;
     const resto = obtenerHistorialLoginNivan().filter(function(e) { return e.usuarioId !== usuarioActual.id; });
     guardarJSONNivan(CLAVE_HISTORIAL_LOGIN_NIVAN, resto);
     abrirHistorialLoginNivan();
@@ -2336,9 +2336,9 @@ function abrirSesionesActivasNivan() {
     document.getElementById("overlayPrivacidadNivan").classList.add("abierto");
 }
 
-function cerrarSesionRemotaNivan(sid) {
+async function cerrarSesionRemotaNivan(sid) {
     if (!usuarioActual || sid === idSesionActualNivan()) return;
-    if (!confirm("¿Cerrar esa sesión?")) return;
+    if (!await confirmarNivan("¿Cerrar esa sesión?")) return;
     const lista = obtenerSesionesActivasNivan();
     lista.forEach(function(s) {
         if (s.sid === sid && s.usuarioId === usuarioActual.id) s.revocada = true;
@@ -2347,9 +2347,9 @@ function cerrarSesionRemotaNivan(sid) {
     abrirSesionesActivasNivan();
 }
 
-function cerrarOtrasSesionesNivan() {
+async function cerrarOtrasSesionesNivan() {
     if (!usuarioActual) return;
-    if (!confirm("¿Cerrar todas las sesiones menos esta?")) return;
+    if (!await confirmarNivan("¿Cerrar todas las sesiones menos esta?")) return;
     const miSid = idSesionActualNivan();
     const lista = obtenerSesionesActivasNivan();
     lista.forEach(function(s) {
@@ -2727,7 +2727,7 @@ async function desactivar2PasosNivan() {
         alert("La contraseña es incorrecta.");
         return;
     }
-    if (!confirm("¿Desactivar la verificación en 2 pasos? Tu cuenta va a quedar protegida solo con la contraseña.")) return;
+    if (!await confirmarNivan("¿Desactivar la verificación en 2 pasos? Tu cuenta va a quedar protegida solo con la contraseña.")) return;
 
     actualizarUsuarioListaNivan(usuarioActual.id, { dosPasos: { activo: false } });
     registrarEventoLoginNivan(usuarioActual.id, "dos_pasos_desactivada");

@@ -265,8 +265,8 @@
             if (p) dibujarMiniatura(c, PN.formasOrdenadas(p, true));
         });
 
-        $("patNuevo").onclick = function () {
-            const nombre = prompt("Nombre del proyecto:", "Patrón " + (ST.lista.length + 1));
+        $("patNuevo").onclick = async function () {
+            const nombre = await preguntarNivan("Nombre del proyecto:", "Patrón " + (ST.lista.length + 1));
             if (nombre === null) return;
             nuevoProyecto(nombre.trim() || undefined);
             cambiarTab("medidas");
@@ -290,7 +290,7 @@
             };
             r.readAsText(f);
         };
-        cu.querySelector(".patLista") && cu.querySelector(".patLista").addEventListener("click", function (e) {
+        cu.querySelector(".patLista") && cu.querySelector(".patLista").addEventListener("click", async function (e) {
             const b = e.target.closest("button[data-a]");
             const t = e.target.closest(".patTarjeta");
             if (!t) return;
@@ -300,7 +300,7 @@
             const a = b ? b.getAttribute("data-a") : "abrir";
             if (a === "abrir") abrirProyecto(id);
             else if (a === "renombrar") {
-                const n = prompt("Nuevo nombre:", p.nombre);
+                const n = await preguntarNivan("Nuevo nombre:", p.nombre);
                 if (n && n.trim()) { p.nombre = n.trim(); guardarYa(); vistaProyectos(cu); }
             } else if (a === "duplicar") {
                 const c = PN.clon(p); c.id = PN.uid(); c.nombre = p.nombre + " (copia)"; c.mod = Date.now();
@@ -308,7 +308,7 @@
             } else if (a === "exportar") {
                 descargarArchivo(new Blob([JSON.stringify(p)], { type: "application/json" }), nombreArchivo(p.nombre) + ".json");
             } else if (a === "borrar") {
-                if (!confirm('¿Borrar "' + p.nombre + '"? No se puede deshacer.')) return;
+                if (!await confirmarNivan('¿Borrar "' + p.nombre + '"? No se puede deshacer.')) return;
                 ST.lista = ST.lista.filter(function (x) { return x.id !== id; });
                 if (ST.proy && ST.proy.id === id) ST.proy = null;
                 guardarYa(); vistaProyectos(cu);
@@ -1075,7 +1075,7 @@
         accionCapa(b.getAttribute("data-c"), fila ? fila.getAttribute("data-id") : null);
     }
 
-    function accionCapa(a, id) {
+    async function accionCapa(a, id) {
         const P = ST.proy;
         if (a === "cerrar") { alternarPanelCapas(false); return; }
         if (a === "elegir") {
@@ -1147,13 +1147,13 @@
             const n = P.shapes.filter(function (x) { return x.capa === act.id; }).length;
             if (!n) { aviso("La capa ya está vacía."); return; }
             if (act.bloqueada) { aviso("Desbloqueá la capa para vaciarla."); return; }
-            if (!confirm("¿Vaciar «" + act.nombre + "»? Se borran sus " + n + " objetos. Podés deshacerlo con ↶.")) return;
+            if (!await confirmarNivan("¿Vaciar «" + act.nombre + "»? Se borran sus " + n + " objetos. Podés deshacerlo con ↶.")) return;
             snapshot();
             P.shapes = P.shapes.filter(function (x) { return x.capa !== act.id; });
         } else if (a === "borrar") {
             if (P.capas.length <= 1) { aviso("Tiene que quedar al menos una capa."); return; }
             const n = P.shapes.filter(function (x) { return x.capa === act.id; }).length;
-            if (n && !confirm("¿Eliminar «" + act.nombre + "» con sus " + n + " objetos? Podés deshacerlo con ↶.")) return;
+            if (n && !await confirmarNivan("¿Eliminar «" + act.nombre + "» con sus " + n + " objetos? Podés deshacerlo con ↶.")) return;
             snapshot();
             P.shapes = P.shapes.filter(function (x) { return x.capa !== act.id; });
             P.capas.splice(i, 1);
@@ -1545,7 +1545,7 @@
         });
     }
 
-    function opcion(o) {
+    async function opcion(o) {
         if (!ED) return;
         const cx = ED.w / 2, cy = ED.h / 2;
         if (o === "undo") deshacer();
@@ -1569,7 +1569,7 @@
             const editables = {};
             formasInteractivas().forEach(function (s) { editables[s.id] = true; });
             if (!Object.keys(editables).length) { aviso("No hay nada para vaciar en las capas visibles y desbloqueadas."); return; }
-            if (!confirm("¿Vaciar las capas visibles y desbloqueadas? Las ocultas y bloqueadas no se tocan. Podés deshacerlo con ↶.")) return;
+            if (!await confirmarNivan("¿Vaciar las capas visibles y desbloqueadas? Las ocultas y bloqueadas no se tocan. Podés deshacerlo con ↶.")) return;
             snapshot();
             ST.proy.shapes = ST.proy.shapes.filter(function (s) { return !editables[s.id]; });
             ED.sel = null; ED.selV = -1; ED.selE = -1; ED.grupo = null; ED.area = null;

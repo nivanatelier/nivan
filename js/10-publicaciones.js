@@ -762,8 +762,8 @@ function cargarHistoriaPublicacionNivan(historia) {
     });
 }
 
-function eliminarPublicacion(id) {
-    if (!confirm("¿Seguro que querés eliminar esta publicación? No se puede deshacer.")) {
+async function eliminarPublicacion(id) {
+    if (!await confirmarNivan("¿Seguro que querés eliminar esta publicación? No se puede deshacer.")) {
         return;
     }
 
@@ -2070,6 +2070,25 @@ function publicarProducto() {
         };
     });
 
+    // Cada talle elegido (menos "A medida") necesita sus 4 medidas cargadas.
+    const tallesSinMedidas = Object.keys(tablaMedidas).filter(function(talle) {
+        const m = tablaMedidas[talle];
+        return ["busto", "cintura", "cadera", "largo"].some(function(k) { return !(Number(m[k]) > 0); });
+    });
+    if (tallesSinMedidas.length) {
+        const primero = tallesSinMedidas[0];
+        const idPrimero = idTallePublicacion(primero);
+        const campoFalta = ["busto", "cintura", "cadera", "largo"].map(function(k) {
+            return document.getElementById(k + "_" + idPrimero);
+        }).find(function(el) { return el && !(Number(el.value) > 0); });
+        if (campoFalta) {
+            campoFalta.scrollIntoView({ block: "center", behavior: "smooth" });
+            campoFalta.focus({ preventScroll: true });
+        }
+        alert("Cargá las medidas (busto, cintura, cadera y largo) de " + (tallesSinMedidas.length === 1 ? "el talle " : "los talles ") + tallesSinMedidas.join(", ") + " para poder publicar.");
+        return;
+    }
+
     if (publicacionEditandoId) {
         // MODO EDICIÓN: actualizamos la publicación existente en vez
         // de crear una nueva, conservando su id, fecha de creación
@@ -2190,8 +2209,8 @@ function cargarDatosCuentaEnCompra() {
     if (email) email.value = usuarioActual.email || "";
 }
 
-function cerrarSesion() {
-    const confirmado = confirm("¿Estás seguro/a que querés cerrar sesión? Podés volver a abrir tu cuenta cuando desees.");
+async function cerrarSesion() {
+    const confirmado = await confirmarNivan("¿Estás seguro/a que querés cerrar sesión? Podés volver a abrir tu cuenta cuando desees.");
     if (!confirmado) return false;
 
     // Primero este celular deja de recibir los avisos de la cuenta, y recién después se cierra la sesión.

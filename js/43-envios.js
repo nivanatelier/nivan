@@ -6,19 +6,21 @@
 //     Si no llega, paga el envío (a sucursal $16.000, a domicilio $18.000) y se suma al total que transfiere a NIVAN.
 //   - El vendedor ve qué envío eligió el comprador, lo paga a la empresa y NIVAN se lo devuelve junto con el pago de la venta
 //     (el monto de arriba, aproximado: si le sale más barato se queda con la diferencia).
-// URUGUAY: un solo envío, por Correo Uruguayo, de $U 210 fijos. Desde $U 1.500 en productos es gratis para el comprador y lo cubre el vendedor;
-//   si no llega, lo paga el comprador y NIVAN se lo devuelve al vendedor.
+// URUGUAY: siempre por Correo Uruguayo y el comprador elige si lo recibe en una SUCURSAL de Correo Uruguayo o en su DOMICILIO (hoy $U 210 las dos).
+//   Desde $U 1.500 en productos es gratis para el comprador y lo cubre el vendedor; si no llega, lo paga el comprador y NIVAN se lo devuelve al vendedor.
 //   Al vendedor se le pide que despache por Correo Uruguayo para que no le cobren de más en otra empresa.
 // Los montos y el cálculo reales los hace el servidor (backend/envios.js): acá solo se muestran.
 (function () {
     "use strict";
 
     const POR_DEFECTO = { gratisDesde: 100000, sucursal: 16000, domicilio: 18000 };   // se reemplaza por lo que diga el servidor
-    const POR_DEFECTO_UY = { gratisDesde: 1500, correo: 210 };
+    const POR_DEFECTO_UY = { gratisDesde: 1500, sucursal: 210, domicilio: 210 };
     let config = null;
 
     function cfg() { return (config && config.AR) || POR_DEFECTO; }
     function cfgUY() { return (config && config.UY) || POR_DEFECTO_UY; }
+    function cfgPais() { return esAR() ? cfg() : cfgUY(); }
+    function paisActual() { return esAR() ? "AR" : "UY"; }
     function esAR() { return ((typeof paisNivan === "function" && paisNivan()) || "AR") !== "UY"; }
     function esc(t) { return typeof escaparHTMLNivan === "function" ? escaparHTMLNivan(t) : String(t == null ? "" : t); }
     function plata(n, pais) { return simboloMonedaNivan(pais || "AR") + formatearDineroNivan(n); }
@@ -42,16 +44,16 @@
         function ponerValor(o, v) { if (o.value !== v) o.value = v; }
         function ponerEstado(o, oculto) { if (o.hidden !== oculto) o.hidden = oculto; if (o.disabled !== oculto) o.disabled = oculto; }
         Array.prototype.forEach.call(sel.options, function (o) {
+            ponerEstado(o, false);
+            if (o.value === "Retiro") ponerValor(o, "Sucursal");
             if (esAR()) {
-                ponerEstado(o, false);
-                if (o.value === "Retiro") ponerValor(o, "Sucursal");
                 if (o.value === "Sucursal") ponerTexto(o, "Envío a sucursal de la empresa de envíos · " + plata(c.sucursal));
                 if (o.value === "Domicilio") ponerTexto(o, "Envío a domicilio · " + plata(c.domicilio));
             } else {
-                // Uruguay: una sola opción, Correo Uruguayo a precio fijo (el servidor ignora lo que se elija acá).
-                if (o.value === "Sucursal") ponerValor(o, "Retiro");
-                if (o.value === "Retiro") { ponerEstado(o, true); if (sel.value === "Retiro") sel.value = ""; }
-                if (o.value === "Domicilio") ponerTexto(o, "Envío por Correo Uruguayo · " + plata(cfgUY().correo, "UY") + " (gratis desde " + plata(cfgUY().gratisDesde, "UY") + ")");
+                // Uruguay: siempre Correo Uruguayo, a sucursal o a domicilio.
+                const u = cfgUY();
+                if (o.value === "Sucursal") ponerTexto(o, "Envío a sucursal de Correo Uruguayo · " + plata(u.sucursal, "UY"));
+                if (o.value === "Domicilio") ponerTexto(o, "Envío a domicilio por Correo Uruguayo · " + plata(u.domicilio, "UY"));
             }
         });
     }
@@ -70,24 +72,9 @@
 
     // Lo que va a pagar el comprador por el envío (solo vista previa: el que manda es el servidor).
     function calcularEnvioCompra(valor) {
-        if (!esAR()) {   // Uruguay: siempre Correo Uruguayo, monto fijo, gratis desde el mínimo
-            if (!valor) return null;
-            const cupon = typeof cuponAplicadoNivan !== "undefined" ? cuponAplicadoNivan : null;
-            const desc = cupon && typeof calcularDescuentoCuponNivan === "function" ? calcularDescuentoCuponNivan() : 0;
-            const costoUY = cfgUY().correo, gratisUY = cfgUY().gratisDesde;
-            const pedidosUY = gruposDelCarrito().map(function (g) {
-                const d = cupon && cupon.vendedorId === g.vendedorId ? Math.min(desc, g.subtotal) : 0;
-                const productos = Math.max(0, g.subtotal - d);
-                const gratis = productos >= gratisUY;
-                return { productos: productos, envio: gratis ? 0 : costoUY, gratis: gratis, falta: gratis ? 0 : gratisUY - productos };
-            });
-            const envioUY = pedidosUY.reduce(function (a, p) { return a + p.envio; }, 0);
-            const prodUY = pedidosUY.reduce(function (a, p) { return a + p.productos; }, 0);
-            return { tipo: "correo", pedidos: pedidosUY, envio: envioUY, productos: prodUY, total: prodUY + envioUY };
-        }
         const tipo = valor === "Domicilio" ? "domicilio" : valor === "Sucursal" || valor === "Retiro" ? "sucursal" : "";
         if (!tipo) return null;
-        const c = cfg(), costo = tipo === "domicilio" ? c.domicilio : c.sucursal;
+        const c = cfgPais(), costo = tipo === "domicilio" ? c.domicilio : c.sucursal;
         const cupon = typeof cuponAplicadoNivan !== "undefined" ? cuponAplicadoNivan : null;
         const desc = cupon && typeof calcularDescuentoCuponNivan === "function" ? calcularDescuentoCuponNivan() : 0;
         const pedidos = gruposDelCarrito().map(function (g) {
@@ -119,27 +106,19 @@
             caja.className = "resumenEnvioNivan";
             sel.parentNode.appendChild(caja);
         }
-        const c = cfg();
+        const c = cfgPais(), pais = paisActual();
         const r = calcularEnvioCompra(sel.value);
         caja.style.display = "";
-        if (!esAR()) {
-            if (!r || !r.pedidos.length) { escribirResumen(caja, `<small>🚚 Envío por <b>Correo Uruguayo</b> · <b>gratis desde ${plata(cfgUY().gratisDesde, "UY")}</b> en productos.</small>`); return; }
-            const variosUY = r.pedidos.length > 1;
-            const lineaUY = r.envio === 0 ? `🚚 Envío por Correo Uruguayo: <b>gratis</b>` : `🚚 Envío por Correo Uruguayo: <b>${plata(r.envio, "UY")}</b>${variosUY ? ` (cada vendedor despacha por separado)` : ""}`;
-            const faltaUY = !variosUY && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta, "UY")} en productos de la misma tienda para el envío gratis.</small>` : "";
-            escribirResumen(caja, `<small>${lineaUY}${faltaUY}<br>💰 Total a pagar: <b>${plata(r.total, "UY")}</b></small>`);
-            return;
-        }
         if (!r || !r.pedidos.length) {
-            escribirResumen(caja, `<small>🚚 Envío <b>gratis desde ${plata(c.gratisDesde)}</b> en productos.</small>`);
+            escribirResumen(caja, `<small>🚚 Envío${esAR() ? "" : " por <b>Correo Uruguayo</b>"} <b>gratis desde ${plata(c.gratisDesde, pais)}</b> en productos.</small>`);
             return;
         }
         const varios = r.pedidos.length > 1;
         let linea;
         if (r.envio === 0) linea = `🚚 Envío: <b>gratis</b>`;
-        else linea = `🚚 Envío ${r.tipo === "domicilio" ? "a domicilio" : "a sucursal"}: <b>${plata(r.envio)}</b>${varios ? ` (cada vendedor despacha por separado)` : ""}`;
-        const falta = !varios && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta)} en productos de la misma tienda para el envío gratis.</small>` : "";
-        escribirResumen(caja, `<small>${linea}${falta}<br>💰 Total a pagar: <b>${plata(r.total)}</b></small>`);
+        else linea = `🚚 Envío ${r.tipo === "domicilio" ? "a domicilio" : "a sucursal"}${esAR() ? "" : " por Correo Uruguayo"}: <b>${plata(r.envio, pais)}</b>${varios ? ` (cada vendedor despacha por separado)` : ""}`;
+        const falta = !varios && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta, pais)} en productos de la misma tienda para el envío gratis.</small>` : "";
+        escribirResumen(caja, `<small>${linea}${falta}<br>💰 Total a pagar: <b>${plata(r.total, pais)}</b></small>`);
     }
 
     // ---- Lo que se muestra en los pedidos ----
@@ -147,7 +126,10 @@
     window.textoEnvioNivan = function (p, modo) {
         if (!p) return "";
         if (!p.envioTipo) return p.envio || "";
-        const base = p.envioTipo === "correo" ? "Envío por Correo Uruguayo" : p.envioTipo === "sucursal" ? "Envío a sucursal" : "Envío a domicilio";
+        const uy = p.pais === "UY";   // "correo" = pedidos de Uruguay anteriores, cuando había un único envío
+        const base = p.envioTipo === "correo" ? "Envío por Correo Uruguayo"
+            : p.envioTipo === "sucursal" ? (uy ? "Envío a sucursal de Correo Uruguayo" : "Envío a sucursal")
+            : (uy ? "Envío a domicilio por Correo Uruguayo" : "Envío a domicilio");
         if (modo === "compra") return base + (p.envioComprador > 0 ? " · " + plata(p.envioComprador, p.pais) : " · gratis");
         return base;
     };
@@ -172,12 +154,13 @@
                 <p>NIVAN te devuelve lo que gastes en el envío (<b>${plata(p.envioCosto, p.pais)}</b>) junto con el pago de la venta.</p>
             </div>`;
             }
-            const tipo = p.envioTipo === "sucursal" ? "a la sucursal de la empresa de envíos" : "a domicilio";
+            const uy = p.pais === "UY";
+            const tipo = p.envioTipo === "sucursal" ? (uy ? "a una sucursal de Correo Uruguayo" : "a la sucursal de la empresa de envíos") : "a domicilio";
             if (p.envioCosto > 0) {
                 return `<div class="pagoTempNivan">
                 <strong>📦 El comprador eligió envío ${tipo}</strong>
-                <p>Despachalo con la empresa que prefieras: cuando se libere tu pago, NIVAN te suma <b>${plata(p.envioCosto, p.pais)}</b> (aproximado) por el envío.</p>
-                <p class="notaPagoTempNivan">Es un monto aproximado: cada empresa cobra distinto. Si te sale más barato, la diferencia es tuya. ${p.envioGratis ? "Para el comprador el envío fue gratis." : "El comprador ya pagó el envío en su compra."}</p>
+                <p>${uy ? "Despachalo por <b>Correo Uruguayo</b>" : "Despachalo con la empresa que prefieras (te recomendamos <b>Andreani</b>: sus precios suelen ser mejores)"}: cuando se libere tu pago, NIVAN te suma <b>${plata(p.envioCosto, p.pais)}</b> (aproximado) por el envío.</p>
+                <p class="notaPagoTempNivan">${uy ? "Con otra empresa puede salirte más caro y NIVAN solo reconoce este monto." : "Es un monto aproximado: cada empresa cobra distinto. Si te sale más barato, la diferencia es tuya."} ${p.envioGratis ? "Para el comprador el envío fue gratis." : "El comprador ya pagó el envío en su compra."}</p>
             </div>`;
             }
             if (p.envioGratis) {
