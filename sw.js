@@ -1,6 +1,6 @@
 // NIVAN · Service worker: la app abre rápido y muestra algo aunque no haya internet.
 // Al cambiar archivos de la app, subí el número de VERSION para que todos reciban lo nuevo.
-const VERSION = 'nivan-v104';
+const VERSION = 'nivan-v106';
 const ESTADO = 'nivan-estado';   // guarda qué cuenta está abierta en la app (no se borra al cambiar de versión)
 const BASICOS = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
@@ -45,6 +45,15 @@ self.addEventListener('fetch', function (e) {
         }
         // otras páginas (privacidad, etc.): primero internet, si falla lo guardado
         e.respondWith(fetch(req).catch(function () { return caches.match('/index.html'); }));
+        return;
+    }
+    if (url.pathname.indexOf('/modelos/') === 0) {   // el cuerpo 3D pesa: se baja una sola vez y queda guardado (cambia solo al subir VERSION)
+        e.respondWith(caches.match(req).then(function (hit) {
+            return hit || fetch(req).then(function (r) {
+                if (r && r.ok) { const copia = r.clone(); caches.open(VERSION).then(function (c) { c.put(req, copia); }); }
+                return r;
+            });
+        }));
         return;
     }
     e.respondWith(caches.match(req).then(function (hit) {   // archivos: lo guardado al instante y se actualiza de fondo

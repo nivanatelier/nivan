@@ -4945,6 +4945,10 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     height: 100% !important;
     touch-action: none;
 }
+.visor3DCarga { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#bbb; font-size:13px; pointer-events:none; }
+.visor3DError { color:#fff; text-align:center; padding:25px; font-family:Arial,sans-serif; }
+.visor3DErrorIcono { font-size:45px; }
+.visor3DErrorDetalle { margin-top:8px; font-size:13px; color:#bbb; }
 .modelo3DPlaceholder { width: 82%; text-align:center; padding: 30px 15px; color:#444; }
 
 .modelo3DPlaceholder strong, .modelo3DPlaceholder span { display:block; }
@@ -5056,7 +5060,7 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
     color:#fff; font-family:inherit; font-size:14px;
 }
 
-/* Sliders (por ahora solo visuales, todavía no hacen nada) */
+/* Sliders: ajustan musculatura y grasa del modelo 3D */
 .sliderCuerpo {
     -webkit-appearance:none; appearance:none; display:block;
     width:100%; height:6px; margin:10px 0 18px; border-radius:6px;
