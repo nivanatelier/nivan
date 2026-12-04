@@ -610,6 +610,47 @@ obtenerPublicacionesNivan().forEach(function(publicacion) {
 let bucle3DActivo = false;
 let bucle3DListo = false;
 
+// Cuando el cuerpo ya cargó, guarda cómo volver a dibujarlo con otras medidas.
+let cuerpo3DEstado = null;
+let cuerpo3DPendiente = false;
+
+// Medidas que hay ahora en pantalla (las escritas o las guardadas).
+function medidasCuerpo3DNivan() {
+    function valor(id) {
+        const campo = document.getElementById(id);
+        return campo ? campo.value : '';
+    }
+    return {
+        genero: valor('perfilTipoCuerpo'),
+        busto: valor('perfilBusto'),
+        cintura: valor('perfilCintura'),
+        cadera: valor('perfilCadera'),
+        altura: valor('perfilAltura'),
+        musculatura: valor('sliderMusculatura'),
+        grasa: valor('sliderGrasaCorporal')
+    };
+}
+
+// Pide dibujar de nuevo el cuerpo con las medidas actuales.
+// Si llegan varios cambios seguidos (al escribir o mover un deslizador) se juntan en uno solo.
+function actualizarCuerpo3D() {
+    if (!cuerpo3DEstado || cuerpo3DPendiente) return;
+    cuerpo3DPendiente = true;
+    requestAnimationFrame(function() {
+        cuerpo3DPendiente = false;
+        if (cuerpo3DEstado) cuerpo3DEstado.redibujar();
+    });
+}
+
+function mostrarErrorVisor3D(visor, titulo, detalle) {
+    visor.innerHTML =
+        '<div class="visor3DError">' +
+            '<div class="visor3DErrorIcono">⚠️</div>' +
+            '<strong>' + titulo + '</strong>' +
+            '<div class="visor3DErrorDetalle">' + detalle + '</div>' +
+        '</div>';
+}
+
 async function iniciarCuerpo3D() {
 
     const visor = document.getElementById("visor3D");
@@ -618,8 +659,10 @@ async function iniciarCuerpo3D() {
 
     // Evita crear el visor dos veces.
     if (visor.dataset.modelo3dIniciado === "1") {
-        // El modelo ya está cargado: solo hace falta reanudar el render.
-        reanudarBucle3D();
+        // El modelo ya está cargado: se reanuda el render y se actualiza
+        // con las medidas que haya ahora (por ejemplo, las recién guardadas).
+        if (typeof reanudarBucle3D === 'function') reanudarBucle3D();
+        actualizarCuerpo3D();
         return;
     }
     visor.dataset.modelo3dIniciado = "1";
@@ -635,8 +678,8 @@ async function iniciarCuerpo3D() {
         const { GLTFLoader } =
             await import("three/addons/loaders/GLTFLoader.js");
 
-        // Limpiar el mensaje de ejemplo.
-        visor.innerHTML = "";
+        // Reemplaza el contenido de ejemplo por un aviso de carga.
+        visor.innerHTML = '<div class="visor3DCarga" id="visor3DCarga">Cargando modelo 3D…</div>';
 
         const escena = new THREE.Scene();
         escena.background = new THREE.Color(0x111111);
@@ -696,89 +739,117 @@ async function iniciarCuerpo3D() {
         controles.enableDamping = true;
         controles.dampingFactor = 0.08;
         controles.enablePan = false;
-        controles.minDistance = 0.05;
-        controles.maxDistance = 1000;
+        controles.minDistance = 0.5;
+        controles.maxDistance = 40;
 
         // Cargar el modelo.
         const loader = new GLTFLoader();
 
         loader.load(
-    "cuerpo3d.glb",
+            "/modelos/cuerpo3d.glb",
 
             function(gltf) {
 
-                const cuerpo = gltf.scene;
+                try {
 
-                // Forzamos doble cara en todos los materiales
-                // para que el modelo se vea completo al girarlo
-                // (si no, las caras traseras quedan invisibles).
-                cuerpo.traverse(function(hijo) {
-                    if (hijo.isMesh && hijo.material) {
-                        const materiales = Array.isArray(hijo.material)
-                            ? hijo.material
-                            : [hijo.material];
+                    // Buscamos la malla del cuerpo dentro del archivo.
+                    let malla = null;
+                    gltf.scene.traverse(function(hijo) {
+                        if (!malla && hijo.isMesh) malla = hijo;
+                    });
+                    if (!malla) throw new Error("El GLB no tiene ninguna malla.");
 
-                        materiales.forEach(function(mat) {
-                            mat.side = THREE.DoubleSide;
-                        });
-                    }
-                });
+                    const geoOriginal = malla.geometry;
+                    const posOriginal = geoOriginal.attributes.position.array;
 
-                escena.add(cuerpo);
+                    // El archivo trae una forma extra "female" (cara de mujer).
+                    // GLTFLoader la deja como diferencias respecto del cuerpo base.
+                    const formas = geoOriginal.morphAttributes && geoOriginal.morphAttributes.position;
+                    const diferenciaMujer = formas && formas[0] ? formas[0].array : null;
 
-                // Calculamos el tamaño real del modelo
-                // para centrarlo y encuadrarlo automáticamente.
-                const caja = new THREE.Box3()
-                    .setFromObject(cuerpo);
+                    // Las medidas se aplican moviendo los puntos de la malla (ver js/46-cuerpo3d-medidas.js).
+                    const ctx = Cuerpo3DNivan.preparar(posOriginal, diferenciaMujer);
 
-                const centro = caja.getCenter(
-                    new THREE.Vector3()
-                );
+                    const posiciones = new Float32Array(posOriginal.length);
+                    const geometria = new THREE.BufferGeometry();
+                    geometria.setAttribute("position", new THREE.BufferAttribute(posiciones, 3));
+                    geometria.setIndex(geoOriginal.index);
 
-                const tamaño = caja.getSize(
-                    new THREE.Vector3()
-                );
+                    const material = new THREE.MeshStandardMaterial({
+                        color: 0xe3b9a0,
+                        roughness: 0.62,
+                        metalness: 0
+                    });
 
-                const mayor = Math.max(
-                    tamaño.x,
-                    tamaño.y,
-                    tamaño.z
-                );
+                    const cuerpo = new THREE.Mesh(geometria, material);
+                    // La malla cambia de tamaño al ajustar medidas: no dejamos que la cámara la descarte.
+                    cuerpo.frustumCulled = false;
+                    escena.add(cuerpo);
 
-                if (!isFinite(mayor) || mayor <= 0) {
-                    throw new Error(
-                        "El GLB no tiene un tamaño válido."
+                    // Piso circular bajo los pies, para ubicar la altura.
+                    const piso = new THREE.Mesh(
+                        new THREE.CircleGeometry(1.3, 56),
+                        new THREE.MeshBasicMaterial({ color: 0x1f1f22 })
                     );
+                    piso.rotation.x = -Math.PI / 2;
+                    piso.position.y = ctx.yPies - 0.005;
+                    escena.add(piso);
+
+                    // El modelo original ya no se necesita.
+                    geoOriginal.dispose();
+
+                    const alturaModelo = ctx.yTope - ctx.yPies;
+                    const centroBase = (ctx.yTope + ctx.yPies) / 2;
+                    const ANCHO_BRAZOS = 3.2;
+                    let escalaAnterior = null;
+
+                    function redibujar() {
+                        const medidas = medidasCuerpo3DNivan();
+                        const escala = Cuerpo3DNivan.aplicar(ctx, medidas, posiciones);
+
+                        geometria.attributes.position.needsUpdate = true;
+                        geometria.computeVertexNormals();
+
+                        // Si cambió la altura, la cámara acompaña: el cuerpo se ve del mismo tamaño
+                        // en pantalla salvo por la diferencia, y se conserva el zoom/giro de la persona.
+                        const centroY = ctx.yPies + (centroBase - ctx.yPies) * escala;
+
+                        if (escalaAnterior === null) {
+                            const aspecto = Math.max(0.2, camara.aspect);
+                            const mitadFov = THREE.MathUtils.degToRad(camara.fov / 2);
+                            const distAlto = (alturaModelo * 1.18) / (2 * Math.tan(mitadFov));
+                            const distAncho = (ANCHO_BRAZOS * 1.1) / (2 * Math.tan(mitadFov) * aspecto);
+                            const distancia = Math.max(distAlto, distAncho);
+
+                            controles.target.set(0, centroBase, 0);
+                            camara.position.set(0, centroBase, distancia);
+                            camara.near = 0.05;
+                            camara.far = distancia * 20;
+                            camara.updateProjectionMatrix();
+                            controles.update();
+                        } else if (escala !== escalaAnterior) {
+                            const razon = escala / escalaAnterior;
+                            const desvio = camara.position.clone().sub(controles.target).multiplyScalar(razon);
+                            controles.target.set(0, centroY, 0);
+                            camara.position.copy(controles.target).add(desvio);
+                            controles.update();
+                        }
+                        escalaAnterior = escala;
+                    }
+
+                    cuerpo3DEstado = { redibujar: redibujar };
+                    redibujar();
+
+                    const aviso = document.getElementById("visor3DCarga");
+                    if (aviso) aviso.remove();
+
+                } catch (errorCuerpo) {
+
+                    console.error("❌ ERROR ARMANDO EL CUERPO 3D:", errorCuerpo);
+                    visor.dataset.modelo3dIniciado = "";
+                    bucle3DActivo = false;
+                    mostrarErrorVisor3D(visor, "No se pudo cargar el modelo 3D", "Hubo un problema armando el modelo 3D.");
                 }
-
-                cuerpo.position.sub(centro);
-
-                const distancia =
-                    mayor /
-                    (2 * Math.tan(
-                        THREE.MathUtils.degToRad(35 / 2)
-                    )) * 1.25;
-
-                camara.position.set(
-                    0,
-                    0,
-                    distancia
-                );
-
-                camara.near = Math.max(
-                    mayor / 1000,
-                    0.001
-                );
-
-                camara.far = Math.max(
-                    mayor * 100,
-                    100
-                );
-
-                camara.updateProjectionMatrix();
-
-                controles.target.set(0, 0, 0);
-                controles.update();
 
             },
 
@@ -793,24 +864,10 @@ async function iniciarCuerpo3D() {
                     error
                 );
 
-                visor.innerHTML = `
-                    <div style="
-                        color:white;
-                        text-align:center;
-                        padding:25px;
-                        font-family:Arial,sans-serif;
-                    ">
-                        <div style="font-size:45px;">⚠️</div>
-                        <strong>No se pudo cargar el modelo 3D</strong>
-                        <div style="
-                            margin-top:8px;
-                            font-size:13px;
-                            color:#bbb;
-                        ">
-                            Hubo un problema leyendo el modelo 3D.
-                        </div>
-                    </div>
-                `;
+                // Se vuelve a intentar la próxima vez que se entre a esta pestaña.
+                visor.dataset.modelo3dIniciado = "";
+                bucle3DActivo = false;
+                mostrarErrorVisor3D(visor, "No se pudo cargar el modelo 3D", "Revisá tu conexión y volvé a entrar a esta pestaña.");
             }
         );
 
@@ -846,6 +903,12 @@ async function iniciarCuerpo3D() {
         bucle3DListo = true;
         bucle3DActivo = true;
         animar();
+
+        // El cuerpo se ajusta mientras la persona escribe las medidas o mueve los deslizadores.
+        ["perfilBusto", "perfilCintura", "perfilCadera", "perfilAltura", "sliderMusculatura", "sliderGrasaCorporal"].forEach(function(id) {
+            const campo = document.getElementById(id);
+            if (campo) campo.addEventListener("input", actualizarCuerpo3D);
+        });
 
         function ajustarVisor3D() {
 
@@ -894,24 +957,9 @@ async function iniciarCuerpo3D() {
             error
         );
 
-        visor.innerHTML = `
-            <div style="
-                color:white;
-                text-align:center;
-                padding:25px;
-                font-family:Arial,sans-serif;
-            ">
-                <div style="font-size:45px;">⚠️</div>
-                <strong>No se pudo iniciar el visor 3D</strong>
-                <div style="
-                    margin-top:8px;
-                    font-size:13px;
-                    color:#bbb;
-                ">
-                    Abrí la consola de Acode para ver el error.
-                </div>
-            </div>
-        `;
+        visor.dataset.modelo3dIniciado = "";
+        bucle3DActivo = false;
+        mostrarErrorVisor3D(visor, "No se pudo iniciar el visor 3D", "Revisá tu conexión y volvé a entrar a esta pestaña.");
     }
 }
 

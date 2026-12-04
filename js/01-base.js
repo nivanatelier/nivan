@@ -151,8 +151,7 @@
     }
 
     // AVISO "Nueva colección disponible ya": aparece en el Home cada vez que la cuenta oficial publica algo nuevo.
-    // Dura 48 horas desde que se publicó; la persona también puede cerrarlo, y vuelve a salir con la próxima publicación.
-    const DURACION_AVISO_NUEVO_NIVAN = 48 * 60 * 60 * 1000;
+    // Se queda mientras haya outfits en la Colección NIVAN; la persona puede cerrarlo con la ✕, y vuelve a salir con la próxima publicación.
     const CLAVE_AVISO_NUEVO_CERRADO = "nivanAvisoNuevoCerrado";
 
     function actualizarAvisoNuevoNivan() {
@@ -164,7 +163,7 @@
             if (!p || !p.fechaCreacion || p.coleccionNivan !== true || p.activo === false) return;   // solo outfits de la Colección NIVAN
             if (!ultimo || p.fechaCreacion > ultimo.fechaCreacion) ultimo = p;
         });
-        if (!ultimo || (Date.now() - ultimo.fechaCreacion) > DURACION_AVISO_NUEVO_NIVAN) return ocultar();
+        if (!ultimo) return ocultar();
         let cerrado = "";
         try { cerrado = localStorage.getItem(CLAVE_AVISO_NUEVO_CERRADO) || ""; } catch (e) {}
         if (cerrado === String(ultimo.id)) return ocultar();

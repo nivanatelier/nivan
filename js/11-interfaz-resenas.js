@@ -886,7 +886,9 @@ function guardarPerfilCorporal() {
         busto: document.getElementById('perfilBusto').value,
         cintura: document.getElementById('perfilCintura').value,
         cadera: document.getElementById('perfilCadera').value,
-        altura: document.getElementById('perfilAltura').value
+        altura: document.getElementById('perfilAltura').value,
+        musculatura: document.getElementById('sliderMusculatura').value,
+        grasa: document.getElementById('sliderGrasaCorporal').value
     };
     if (!datos.tipo || !datos.busto || !datos.cintura || !datos.cadera || !datos.altura) {
         document.getElementById('estadoMedidas').textContent = 'Elegí tu género y completá todas las medidas.';
@@ -912,8 +914,11 @@ function cargarPerfilCorporal() {
         document.getElementById('perfilCintura').value = datos.cintura || '';
         document.getElementById('perfilCadera').value = datos.cadera || '';
         document.getElementById('perfilAltura').value = datos.altura || '';
+        if (datos.musculatura !== undefined) document.getElementById('sliderMusculatura').value = datos.musculatura;
+        if (datos.grasa !== undefined) document.getElementById('sliderGrasaCorporal').value = datos.grasa;
         document.getElementById('estadoMedidas').textContent = '✓ Tus medidas guardadas están cargadas.';
         sincronizarMedidasConSolicitud();
+        if (typeof actualizarCuerpo3D === 'function') actualizarCuerpo3D();
     } catch(e) {}
 }
 
@@ -947,6 +952,7 @@ function elegirGenero(valor) {
     if (select) select.value = valor;
     marcarGeneroActivo();
     cerrarGeneroMenu();
+    if (typeof actualizarCuerpo3D === 'function') actualizarCuerpo3D();
 }
 
 function marcarGeneroActivo() {
