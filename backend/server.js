@@ -206,8 +206,14 @@ async function usuarioDeSesion(req) {
     const u = await db.usuarioPorId(s.usuarioId);
     return (baneoActivo(u) || (u && u.desactivada)) ? null : u;   // con baneo o cuenta desactivada, la sesión deja de servir
 }
-async function iniciarSesionEn(res, req, usuario, estado, cookieExtra) {
+async function iniciarSesionEn(res, req, usuario, estado, cookieExtra, avisarOtros) {
+    // Si ya había otra sesión abierta, se avisa dentro de la app (aviso + puntito rojo en "Sesiones activas").
+    let habiaOtras = false;
+    if (avisarOtros) {
+        try { habiaOtras = (await db.sesionesDeUsuario(usuario.id)).length > 0; } catch (e) {}
+    }
     const token = await seg.crearSesion(usuario.id, req);
+    if (habiaOtras) avisarSesionNueva(usuario, req, seg.sha(token).slice(0, 16)).catch(function (e) { console.error('Aviso de sesión nueva:', e && e.message); });
     const cs = seg.cookieSesion(token, HTTPS);
     responder(res, estado || 200, { ok: true, usuario: usuarioPublico(usuario) }, { 'Set-Cookie': cookieExtra ? [cs, cookieExtra] : cs });
 }
@@ -392,7 +398,7 @@ RUTAS['POST /api/login'] = async function (req, res) {
         await db.registrarDispositivo(usuario.id, hashDisp(tokenDisp));
         avisarNuevoDispositivo(usuario, req).catch(function (e) { console.error('Aviso de inicio de sesión:', e && e.message); });
     }
-    await iniciarSesionEn(res, req, usuario, 200, cookieDisp(tokenDisp));
+    await iniciarSesionEn(res, req, usuario, 200, cookieDisp(tokenDisp), true);
 };
 
 // Solicitud de prenda a medida: llega por mail a Nivan (MAIL_ATELIER, por defecto nivanatelier@gmail.com).
@@ -446,6 +452,213 @@ RUTAS['POST /api/medida'] = async function (req, res) {
     const d = await enviarEmailDetalle(MAIL_ATELIER, 'Solicitud a medida #' + numero + ' · ' + tipo, texto, emailCliente, adjuntos);
     if (!d.ok) return error(res, 502, 'No pudimos enviar tu solicitud. Probá de nuevo en unos minutos.');
     responder(res, 200, { ok: true, numero: numero });
+};
+
+// ------------------------------
+// PIN de seguridad y "Sesiones activas"
+// ------------------------------
+// El PIN (4 a 6 números) protege la pantalla "Sesiones activas": sin él, nadie que haya entrado a tu cuenta desde otro
+// dispositivo puede ver ni cerrar tus sesiones (tampoco el dueño de esa sesión, aunque tenga tu contraseña).
+// Se guarda con scrypt, igual que la contraseña. Los intentos fallidos bloquean cada vez por más tiempo.
+const DESBLOQUEO_PIN = 5 * 60 * 1000;
+const desbloqueosPin = new Map();   // hash de la sesión → hasta cuándo puede ver "Sesiones activas"
+const CODIGOS_PIN = new Map();      // usuarioId → código por email para crear un PIN nuevo si se olvidó
+setInterval(function () {
+    const ahora = Date.now();
+    desbloqueosPin.forEach(function (v, k) { if (v < ahora) desbloqueosPin.delete(k); });
+    CODIGOS_PIN.forEach(function (v, k) { if (v.vence < ahora) CODIGOS_PIN.delete(k); });
+}, 600 * 1000).unref();
+
+function pinValido(pin) {
+    if (!/^\d{4,6}$/.test(pin)) return 'El PIN tiene que tener entre 4 y 6 números.';
+    if (/^(\d)\1+$/.test(pin) || '0123456789'.indexOf(pin) >= 0 || '9876543210'.indexOf(pin) >= 0) return 'Ese PIN es muy fácil de adivinar. Elegí otro.';
+    return null;
+}
+function textoEsperaPin(ms) {
+    const min = Math.ceil(ms / 60000);
+    return min >= 120 ? Math.ceil(min / 60) + ' horas' : min >= 60 ? '1 hora' : min + ' min';
+}
+// Devuelve null si el PIN es correcto, o un { estado, cuerpo } con el motivo.
+async function comprobarPin(u, pin) {
+    const ahora = Date.now();
+    if (!u.pinHash) return { estado: 409, cuerpo: { ok: false, sinPin: true, error: 'Todavía no creaste tu PIN.' } };
+    if (u.pinBloqueo > ahora) return { estado: 429, cuerpo: { ok: false, bloqueada: true, esperaSeg: Math.ceil((u.pinBloqueo - ahora) / 1000), error: 'Demasiados intentos. Probá de nuevo en ' + textoEsperaPin(u.pinBloqueo - ahora) + '.' } };
+    if (await seg.verificarPassword(String(pin), u.pinHash)) {
+        if (u.pinFallos || u.pinBloqueo) await db.pinFallo(u.id, 0, 0);
+        return null;
+    }
+    const fallos = (u.pinFallos || 0) + 1;
+    let bloqueo = 0;
+    if (fallos % 5 === 0) bloqueo = ahora + Math.min(15 * 60 * 1000 * Math.pow(2, fallos / 5 - 1), 24 * 3600 * 1000);
+    await db.pinFallo(u.id, fallos, bloqueo);
+    if (bloqueo) return { estado: 429, cuerpo: { ok: false, bloqueada: true, esperaSeg: Math.ceil((bloqueo - ahora) / 1000), error: 'PIN incorrecto. Demasiados intentos: probá de nuevo en ' + textoEsperaPin(bloqueo - ahora) + '.' } };
+    const quedan = 5 - (fallos % 5);
+    return { estado: 403, cuerpo: { ok: false, error: 'PIN incorrecto. Te ' + (quedan === 1 ? 'queda 1 intento' : 'quedan ' + quedan + ' intentos') + ' antes del bloqueo.' } };
+}
+function pinDe(b) { return String(b && b.pin != null ? b.pin : '').trim().slice(0, 12); }
+
+async function avisarSesionNueva(u, req, sid) {
+    const ahora = Date.now();
+    const dispositivo = descripcionDispositivo(req.headers['user-agent']);
+    const aviso = {
+        tipo: 'sesionNueva', icono: '🔐', titulo: 'Se inició sesión en otro dispositivo',
+        texto: dispositivo + '. Si no fuiste vos, entrá a Privacidad y seguridad › Sesiones activas con tu PIN y cerrala.',
+        productoId: null, pedidoId: null, chatId: null, usuarioId: null, cuponCodigo: null, ambito: null, cuenta: null, pais: null,
+        fecha: ahora, extra: { sid: sid }
+    };
+    await db.guardarNotificacion({ para: u.id, id: 'ses-' + sid + '-' + ahora.toString(36), de: u.id, dedupe: null, datos: aviso, recibida: marcaAviso() });
+    avisarPush(u.id, aviso.titulo, 'Entró alguien desde ' + dispositivo + '. Si no fuiste vos, revisá Sesiones activas.', 'sesionNueva');
+}
+
+// Cuántas sesiones de otros dispositivos aparecieron desde la última vez que esta sesión revisó la lista.
+async function contarSesionesNuevas(sesion) {
+    const lista = await db.sesionesDeUsuario(sesion.usuarioId);
+    const desde = Math.max(sesion.creada, sesion.revisada || 0);
+    return lista.filter(function (x) { return x.h !== sesion.h && x.creada > desde; }).length;
+}
+
+RUTAS['GET /api/pin/estado'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    const sesion = await seg.sesionDe(req);
+    const venc = desbloqueosPin.get(sesion.h);
+    responder(res, 200, { ok: true, tienePin: !!u.pinHash, miId: sesion.h.slice(0, 16), nuevas: await contarSesionesNuevas(sesion), desbloqueada: !!(venc && venc > Date.now()) });
+};
+
+RUTAS['POST /api/pin/crear'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    if (u.pinHash) return error(res, 409, 'Ya tenés un PIN. Para cambiarlo, usá "Cambiar PIN".');
+    const espera = seg.limitar('pincrear:' + u.id, 8, 15 * 60 * 1000);
+    if (espera) return error(res, 429, 'Demasiados intentos. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
+    const b = await leerJSON(req);
+    // Se pide la contraseña para que nadie pueda ponerle PIN a una cuenta ajena que dejó la sesión abierta.
+    if (!(await seg.verificarPassword(String(b.password == null ? '' : b.password).slice(0, 200), u.passwordHash))) return error(res, 403, 'La contraseña no es correcta.');
+    const pin = pinDe(b);
+    const malo = pinValido(pin);
+    if (malo) return error(res, 400, malo);
+    await db.pinGuardar(u.id, await seg.hashearPassword(pin));
+    const sesion = await seg.sesionDe(req);
+    desbloqueosPin.set(sesion.h, Date.now() + DESBLOQUEO_PIN);
+    // Aviso por email: si fue otra persona la que lo creó, el dueño se entera.
+    if (!EN_RENDER || emailConfigurado()) {
+        enviarEmail(u.email, 'Se creó el PIN de seguridad de tu cuenta de Nivan',
+            'Se creó el PIN de seguridad de tu cuenta de Nivan desde ' + descripcionDispositivo(req.headers['user-agent']) + '.\n\n' +
+            'Si fuiste vos, no tenés que hacer nada. Si no fuiste vos, cambiá tu contraseña ahora: ' + baseUrl() + '/seguridad.html#t=' + crearTokenSeguridad(u))
+            .catch(function () {});
+    }
+    responder(res, 200, { ok: true });
+};
+
+RUTAS['POST /api/pin/cambiar'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    const b = await leerJSON(req);
+    const falla = await comprobarPin(u, pinDe({ pin: b.actual }));
+    if (falla) return responder(res, falla.estado, falla.cuerpo);
+    const nuevo = pinDe({ pin: b.nuevo });
+    const malo = pinValido(nuevo);
+    if (malo) return error(res, 400, malo);
+    await db.pinGuardar(u.id, await seg.hashearPassword(nuevo));
+    responder(res, 200, { ok: true });
+};
+
+RUTAS['POST /api/pin/verificar'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    const espera = seg.limitar('pinip:' + seg.ipDe(req), 30, 15 * 60 * 1000);
+    if (espera) return error(res, 429, 'Demasiados intentos. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
+    const b = await leerJSON(req);
+    const falla = await comprobarPin(u, pinDe(b));
+    if (falla) return responder(res, falla.estado, falla.cuerpo);
+    const sesion = await seg.sesionDe(req);
+    desbloqueosPin.set(sesion.h, Date.now() + DESBLOQUEO_PIN);
+    responder(res, 200, { ok: true });
+};
+
+// Si se olvidó el PIN: se manda un código al email de la cuenta (la contraseña sola no alcanza).
+RUTAS['POST /api/pin/olvide/pedir'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    if (!u.pinHash) return error(res, 409, 'Todavía no creaste tu PIN.');
+    const espera = seg.limitar('pinolvide:' + u.id, 3, 15 * 60 * 1000);
+    if (espera) return error(res, 429, 'Pediste muchos códigos. Probá de nuevo en ' + Math.ceil(espera / 60) + ' min.');
+    if (EN_RENDER && !emailConfigurado()) return error(res, 503, 'El envío de emails todavía no está configurado en el servidor.');
+    const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    CODIGOS_PIN.set(u.id, { codigo: codigo, vence: Date.now() + MIN_CODIGO * 60 * 1000, intentos: 0 });
+    const enviado = await enviarEmail(u.email, 'Código para cambiar tu PIN de Nivan',
+        'Tu código para crear un PIN nuevo en Nivan es: ' + codigo + '\n\nVale ' + MIN_CODIGO + ' minutos. Si no lo pediste vos, ignorá este mensaje y cambiá tu contraseña.');
+    if (!enviado && !EN_RENDER) console.log('[desarrollo] Código de PIN para ' + u.email + ': ' + codigo);
+    responder(res, 200, { ok: true });
+};
+RUTAS['POST /api/pin/olvide/confirmar'] = async function (req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) return error(res, 401, 'No iniciaste sesión.');
+    const b = await leerJSON(req);
+    const e = CODIGOS_PIN.get(u.id);
+    if (!e || e.vence < Date.now()) { CODIGOS_PIN.delete(u.id); return error(res, 400, 'El código venció. Pedí uno nuevo.'); }
+    const codigo = String(b.codigo || '').trim();
+    if (!/^\d{6}$/.test(codigo)) return error(res, 400, 'Escribí los 6 dígitos.');
+    if (!igualesSeguro(codigo, e.codigo)) {
+        e.intentos++;
+        if (e.intentos >= 5) { CODIGOS_PIN.delete(u.id); return error(res, 429, 'Demasiados intentos. Pedí un código nuevo.'); }
+        return error(res, 400, 'Código incorrecto. Te quedan ' + (5 - e.intentos) + ' intentos.');
+    }
+    const nuevo = pinDe({ pin: b.nuevo });
+    const malo = pinValido(nuevo);
+    if (malo) return error(res, 400, malo);
+    await db.pinGuardar(u.id, await seg.hashearPassword(nuevo));
+    CODIGOS_PIN.delete(u.id);
+    responder(res, 200, { ok: true });
+};
+
+// Lista de dispositivos con sesión abierta. Solo con el PIN ya ingresado (vale 5 minutos).
+async function sesionDesbloqueada(req, res) {
+    const u = await usuarioDeSesion(req);
+    if (!u) { error(res, 401, 'No iniciaste sesión.'); return null; }
+    const sesion = await seg.sesionDe(req);
+    const venc = desbloqueosPin.get(sesion.h);
+    if (!venc || venc < Date.now()) {
+        desbloqueosPin.delete(sesion.h);
+        responder(res, 423, { ok: false, bloqueado: true, error: 'Ingresá tu PIN.' });
+        return null;
+    }
+    return { u: u, sesion: sesion };
+}
+function ipParcial(ip) {
+    ip = String(ip || '').replace(/^::ffff:/, '');
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return ip.split('.').slice(0, 2).join('.') + '.x.x';
+    if (ip.indexOf(':') >= 0) return ip.split(':').slice(0, 2).join(':') + ':…';
+    return '';
+}
+RUTAS['GET /api/sesiones'] = async function (req, res) {
+    const ctx = await sesionDesbloqueada(req, res);
+    if (!ctx) return;
+    const lista = await db.sesionesDeUsuario(ctx.u.id);
+    await db.sesionRevisada(ctx.sesion.h, Date.now());   // desde acá, las sesiones que ya estaban dejan de marcarse como nuevas
+    responder(res, 200, { ok: true, sesiones: lista.map(function (x) {
+        return { id: x.h.slice(0, 16), dispositivo: descripcionDispositivo(x.ua), ip: ipParcial(x.ip), inicio: x.creada, esta: x.h === ctx.sesion.h };
+    }) });
+};
+RUTAS['POST /api/sesiones/cerrar'] = async function (req, res) {
+    const ctx = await sesionDesbloqueada(req, res);
+    if (!ctx) return;
+    const b = await leerJSON(req);
+    const id = String(b.id || '');
+    if (!/^[A-Za-z0-9_-]{16}$/.test(id)) return error(res, 400, 'Sesión inválida.');
+    const lista = await db.sesionesDeUsuario(ctx.u.id);
+    const objetivo = lista.find(function (x) { return x.h.slice(0, 16) === id; });
+    if (!objetivo) return error(res, 404, 'Esa sesión ya no está abierta.');
+    if (objetivo.h === ctx.sesion.h) return error(res, 400, 'Para cerrar esta sesión usá "Cerrar sesión".');
+    await db.borrarSesionDeUsuario(objetivo.h, ctx.u.id);
+    desbloqueosPin.delete(objetivo.h);
+    responder(res, 200, { ok: true });
+};
+RUTAS['POST /api/sesiones/cerrar-otras'] = async function (req, res) {
+    const ctx = await sesionDesbloqueada(req, res);
+    if (!ctx) return;
+    await db.borrarOtrasSesiones(ctx.u.id, ctx.sesion.h);
+    responder(res, 200, { ok: true });
 };
 
 RUTAS['POST /api/logout'] = async function (req, res) {

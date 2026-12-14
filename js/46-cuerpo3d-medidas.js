@@ -1,20 +1,37 @@
 // NIVAN · Cuerpo 3D: deforma la malla del modelo según las medidas (cm), el género y los deslizadores.
-// El modelo no tiene huesos: se deforma por zonas (busto, cintura, cadera, muslos, brazos y altura).
+// Hay dos modelos (modelos/cuerpo3d-mujer.glb y modelos/cuerpo3d-hombre.glb), cada uno con su cuerpo, ojos, cejas, pestañas, dientes y lengua.
+// No usa el esqueleto: se deforma por zonas (busto, cintura, cadera, muslos, brazos y altura).
 // Es solo matemática sobre listas de números, no usa Three.js: lo usa iniciarCuerpo3D() (12-limites-archivos.js).
 var Cuerpo3DNivan = (function () {
     'use strict';
 
-    // Medidas del modelo tal como viene, tomadas sobre la malla (cm).
-    var BASE = { altura: 170, busto: 87, cintura: 64, cadera: 95 };
-    // Si la persona todavía no cargó una medida, se usa la del modelo (Mujer) o una de referencia (Hombre).
-    var POR_DEFECTO = {
-        Mujer: BASE,
-        Hombre: { altura: 178, busto: 100, cintura: 86, cadera: 99 }
+    // Cada modelo trae sus propias medidas y alturas de referencia (1 unidad del modelo = 10 cm).
+    //  base    = medidas del modelo tal como viene (cm), tomadas sobre la malla.
+    //  y       = alturas (en unidades del modelo) donde está cada zona del cuerpo.
+    //  hombroX = distancia del eje del cuerpo a la articulación del hombro.
+    var PERFILES = {
+        Mujer: {
+            archivo: '/modelos/cuerpo3d-mujer.glb',
+            base: { altura: 155, busto: 84, cintura: 63, cadera: 92 },
+            hombroX: 1.5,
+            y: { pies: 0.007, rodilla: 4.35, entrepierna: 6.9, cadera: 7.5, cintura: 10.0, busto: 11.37, hombro: 12.0, cuello: 13.0, tope: 15.503 }
+        },
+        Hombre: {
+            archivo: '/modelos/cuerpo3d-hombre.glb',
+            base: { altura: 170.5, busto: 100, cintura: 75, cadera: 98 },
+            hombroX: 2.0,
+            y: { pies: -0.006, rodilla: 4.75, entrepierna: 7.4, cadera: 8.5, cintura: 10.6, busto: 12.6, hombro: 13.4, cuello: 14.4, tope: 17.04 }
+        }
     };
     var LIMITES = { altura: [120, 215], busto: [60, 160], cintura: [45, 160], cadera: [70, 170] };
 
-    // Alturas de cada zona en unidades del modelo (el cuerpo mide 3,86 de pies a cabeza).
-    var Y_CUELLO = 0.66, Y_HOMBRO = 0.5, Y_BUSTO = 0.17, Y_CINTURA = -0.17, Y_CADERA = -0.64, Y_ENTREPIERNA = -0.82;
+    // El cálculo se hace en un cuerpo "de referencia" (alturas canónicas) y cada modelo se acomoda a él
+    // con sus propias alturas: así los dos cuerpos, aunque tengan otras proporciones, se deforman igual.
+    var ORDEN = ['pies', 'rodilla', 'entrepierna', 'cadera', 'cintura', 'busto', 'hombro', 'cuello', 'tope'];
+    var CANON = { pies: -2.75, rodilla: -1.7, entrepierna: -0.82, cadera: -0.64, cintura: -0.17, busto: 0.17, hombro: 0.5, cuello: 0.66, tope: 1.109 };
+    var K_REF = 3.86;   // alto del cuerpo de referencia
+
+    var Y_CUELLO = CANON.cuello, Y_HOMBRO = CANON.hombro, Y_BUSTO = CANON.busto, Y_CINTURA = CANON.cintura, Y_CADERA = CANON.cadera, Y_ENTREPIERNA = CANON.entrepierna;
 
     function ss(t) { t = t < 0 ? 0 : (t > 1 ? 1 : t); return t * t * (3 - 2 * t); }
     function mezcla(a, b, t) { return a + (b - a) * t; }
@@ -32,12 +49,14 @@ var Cuerpo3DNivan = (function () {
         return pts[pts.length - 1][1];
     }
 
-    // Hasta dónde llega el torso a cada altura (lo de más afuera son los brazos).
-    function bordeTorso(y) {
-        if (y <= 0.12) return 0.47;
-        if (y < 0.30) return mezcla(0.47, 0.32, (y - 0.12) / 0.18);
-        if (y < 0.50) return mezcla(0.32, 0.40, (y - 0.30) / 0.20);
-        return 0.46;
+    // Pasa una altura del modelo a la altura equivalente del cuerpo de referencia (lineal entre zonas).
+    function aCanonica(y, xs, cs) {
+        var n = xs.length, i;
+        if (y <= xs[0]) return cs[0] + (y - xs[0]) * (cs[1] - cs[0]) / (xs[1] - xs[0]);
+        for (i = 1; i < n; i++) {
+            if (y <= xs[i]) return cs[i - 1] + (y - xs[i - 1]) * (cs[i] - cs[i - 1]) / (xs[i] - xs[i - 1]);
+        }
+        return cs[n - 1] + (y - xs[n - 1]) * (cs[n - 1] - cs[n - 2]) / (xs[n - 1] - xs[n - 2]);
     }
 
     // Tabla a paso fijo: cada casilla guarda el centro (a, b) de los puntos que caen en ella.
@@ -72,17 +91,28 @@ var Cuerpo3DNivan = (function () {
         return mezcla(t[campo][i], t[campo][i + 1], f - i);
     }
 
-    // Se llama una vez con la malla original: calcula zonas y pivotes.
-    // base = posiciones (x,y,z,x,y,z...). morfo = diferencia hacia la cara de mujer (opcional).
-    function preparar(base, morfo) {
+    // Se llama una vez con la malla original de un género.
+    //  genero      = 'Mujer' o 'Hombre'
+    //  base        = posiciones (x,y,z,x,y,z...) de TODAS las piezas juntas: primero el cuerpo y después ojos, cejas, etc.
+    //  cantCuerpo  = cuántos puntos pertenecen al cuerpo (el resto acompaña a la cabeza)
+    //  pesoBrazo   = por cada punto del cuerpo, de 0 a 1 cuánto pertenece a un brazo (hombro, brazo o mano)
+    function preparar(genero, base, cantCuerpo, pesoBrazo) {
+        var perfil = PERFILES[genero === 'Hombre' ? 'Hombre' : 'Mujer'];
         var n = base.length / 3, i, x, y, z;
-        var ctx = { n: n, base: base, morfo: morfo || null, pesoTorso: new Float32Array(n), yPies: Infinity, yTope: -Infinity };
+        var xs = [], cs = [];
+        ORDEN.forEach(function (k) { xs.push(perfil.y[k]); cs.push(CANON[k]); });
+        var k = (perfil.y.tope - perfil.y.pies) / K_REF;   // cuánto más grande es este modelo que el de referencia
+
+        var ctx = {
+            perfil: perfil, n: n, nCuerpo: cantCuerpo, base: base, k: k,
+            yPies: perfil.y.pies, yTope: perfil.y.tope,
+            yc: new Float32Array(n), pesoTorso: new Float32Array(n)
+        };
 
         for (i = 0; i < n; i++) {
-            x = base[i * 3]; y = base[i * 3 + 1];
-            if (y < ctx.yPies) ctx.yPies = y;
-            if (y > ctx.yTope) ctx.yTope = y;
-            ctx.pesoTorso[i] = 1 - ss((Math.abs(x) - bordeTorso(y)) / 0.12);
+            ctx.yc[i] = aCanonica(base[i * 3 + 1], xs, cs);
+            var brazo = i < cantCuerpo && pesoBrazo ? pesoBrazo[i] : 0;
+            ctx.pesoTorso[i] = brazo < 0 ? 1 : (brazo > 1 ? 0 : 1 - brazo);
         }
 
         // Centro del torso (hacia adelante/atrás) a cada altura: de 0,70 a -0,90.
@@ -92,12 +122,12 @@ var Cuerpo3DNivan = (function () {
         // Centro de los brazos (y, z) según qué tan lejos del cuerpo: de 0,40 a 1,60.
         var tBrazo = tablaCentros(0.05, 0.4, 25);
 
-        for (i = 0; i < n; i++) {
+        for (i = 0; i < cantCuerpo; i++) {
             x = base[i * 3]; y = base[i * 3 + 1]; z = base[i * 3 + 2];
-            var ax = Math.abs(x);
-            if (ctx.pesoTorso[i] > 0.9 && ax < 0.45 && y > -0.9 && y < 0.7 && (y < 0.22 || ax < 0.28)) sumarATabla(tTorso, y, z, z);
-            if (y < -0.7 && y > -2.8 && ax > 0.001) sumarATabla(tPierna[x > 0 ? 0 : 1], y, ax, z);
-            if (ctx.pesoTorso[i] < 0.5 && ax > 0.4) sumarATabla(tBrazo, ax, y, z);
+            var ax = Math.abs(x), yc = ctx.yc[i], wt = ctx.pesoTorso[i];
+            if (wt > 0.9 && ax < 0.45 * k && yc > -0.9 && yc < 0.7 && (yc < 0.22 || ax < 0.28 * k)) sumarATabla(tTorso, yc, z, z);
+            if (wt > 0.9 && yc < -0.7 && yc > -2.8 && ax > 0.001) sumarATabla(tPierna[x > 0 ? 0 : 1], yc, ax, z);
+            if (wt < 0.5 && ax > 0.4 * k) sumarATabla(tBrazo, ax / k, y, z);
         }
         cerrarTabla(tTorso); cerrarTabla(tPierna[0]); cerrarTabla(tPierna[1]); cerrarTabla(tBrazo);
         ctx.tTorso = tTorso; ctx.tPierna = tPierna; ctx.tBrazo = tBrazo;
@@ -111,11 +141,14 @@ var Cuerpo3DNivan = (function () {
         return n < lim[0] ? lim[0] : (n > lim[1] ? lim[1] : n);
     }
 
+    function nombreGenero(g) { return g === 'Hombre' ? 'Hombre' : 'Mujer'; }
+
     // Medidas finales (con los valores por defecto ya aplicados) a partir de lo que cargó la persona.
+    // Si todavía no cargó una medida, se usa la del modelo.
     function resolver(m) {
         m = m || {};
-        var genero = m.genero === 'Hombre' ? 'Hombre' : 'Mujer';
-        var def = POR_DEFECTO[genero];
+        var genero = nombreGenero(m.genero);
+        var def = PERFILES[genero].base;
         var deslizador = function (v) { var d = Number(v); if (!isFinite(d)) d = 50; return (Math.max(0, Math.min(100, d)) - 50) / 50; };
         return {
             genero: genero,
@@ -130,54 +163,50 @@ var Cuerpo3DNivan = (function () {
 
     // Escribe en "salida" (x,y,z...) el cuerpo con las medidas. Devuelve el factor de altura.
     function aplicar(ctx, medidas, salida) {
-        var r = resolver(medidas);
-        var base = ctx.base, morfo = ctx.morfo, pw = ctx.pesoTorso, n = ctx.n;
-        var hombre = r.genero === 'Hombre';
-        var sy = r.altura / BASE.altura;               // más alto/bajo
+        var m = {};
+        for (var campo in medidas) m[campo] = medidas[campo];
+        m.genero = ctx.perfil === PERFILES.Hombre ? 'Hombre' : 'Mujer';   // el modelo cargado manda sobre el género
+        var r = resolver(m);
+        var base = ctx.base, pw = ctx.pesoTorso, n = ctx.n, k = ctx.k, B = ctx.perfil.base;
+        var sy = r.altura / B.altura;                  // más alto/bajo
         var ws = 1 + 0.35 * (sy - 1);                  // quien es más alto también es un poco más ancho
-        var fB = (r.busto / BASE.busto) / ws;
-        var fC = (r.cintura / BASE.cintura) / ws;
-        var fH = (r.cadera / BASE.cadera) / ws;
-        var fHombro = (1 + 0.5 * (fB - 1)) * (hombre ? 1.10 : 1) * (1 + 0.12 * r.musc);
-        var pesoCara = hombre ? 0 : 1;
-        var aplanarPecho = hombre ? 0.30 : 0;
+        var fB = (r.busto / B.busto) / ws;
+        var fC = (r.cintura / B.cintura) / ws;
+        var fH = (r.cadera / B.cadera) / ws;
+        var fHombro = (1 + 0.5 * (fB - 1)) * (1 + 0.12 * r.musc);
 
-        // Aplanar el pecho le quita perímetro: se compensa para que igual dé la medida cargada.
-        var puntosF = [[Y_CUELLO, 1], [Y_HOMBRO, fHombro], [Y_BUSTO, fB * (hombre ? 1.08 : 1)], [Y_CINTURA, fC], [Y_CADERA, fH], [Y_ENTREPIERNA, fH]];
+        var puntosF = [[Y_CUELLO, 1], [Y_HOMBRO, fHombro], [Y_BUSTO, fB], [Y_CINTURA, fC], [Y_CADERA, fH], [Y_ENTREPIERNA, fH]];
 
         // Grosor extra de brazos y piernas por grasa y musculatura.
         var gr = r.grasa, mu = r.musc;
         var grosorBrazo = 1 + 0.20 * gr + 0.16 * mu;
         var yPies = ctx.yPies;
-        var desplHombro = (fHombro * ws - 1) * 0.42;
+        var desplHombro = (fHombro * ws - 1) * ctx.perfil.hombroX;
         var alargarBrazo = (sy - 1) * 0.8;
+        var finBrazo = 0.4 * k;
 
         for (var i = 0; i < n; i++) {
             var j = i * 3;
             var x = base[j], y = base[j + 1], z = base[j + 2];
-            if (morfo && pesoCara) { x += morfo[j]; y += morfo[j + 1]; z += morfo[j + 2]; }
+            var yc = ctx.yc[i];
             var wt = pw[i];
             var X, Y, Z;
 
-            // ---- torso y piernas ----
+            // ---- torso, cabeza y piernas ----
             var xt = x, zt = z;
             if (wt > 0) {
-                var f = curva(y, puntosF);
-                var zc = leerTabla(ctx.tTorso, y, 'a');
-                if (aplanarPecho && z > zc) {
-                    var c = gauss(y, Y_BUSTO, 0.14);
-                    z = zc + (z - zc) * (1 - aplanarPecho * c);
-                }
+                var f = curva(yc, puntosF);
+                var zc = leerTabla(ctx.tTorso, yc, 'a');
                 var xr = x * f, zr = zc + (z - zc) * f;
-                var wl = ss((Y_ENTREPIERNA - y) / 0.16);   // por debajo de la entrepierna, cada pierna se escala por su cuenta
+                var wl = ss((Y_ENTREPIERNA - yc) / 0.16);   // por debajo de la entrepierna, cada pierna se escala por su cuenta
                 if (wl > 0) {
                     var lado = x > 0 ? 0 : 1, s = x > 0 ? 1 : -1;
-                    var t = (-1.7 - y) / -0.88;            // 1 en la entrepierna, 0 en la rodilla
+                    var t = (-1.7 - yc) / -0.88;            // 1 en la entrepierna, 0 en la rodilla
                     t = t < 0 ? 0 : (t > 1 ? 1 : t);
                     var fl = 1 + (fH - 1) * (t * t * (3 - 2 * t));
-                    fl *= 1 + (0.16 * gr + 0.10 * mu) * gauss(y, -1.2, 0.28) + (0.10 * gr + 0.12 * mu) * gauss(y, -1.95, 0.22);
+                    fl *= 1 + (0.16 * gr + 0.10 * mu) * gauss(yc, -1.2, 0.28) + (0.10 * gr + 0.12 * mu) * gauss(yc, -1.95, 0.22);
                     // El pivote queda entre el eje y el centro de la pierna: al engrosar, el muslo crece más hacia afuera que hacia la otra pierna.
-                    var xcP = s * 0.65 * leerTabla(ctx.tPierna[lado], y, 'a'), zcP = leerTabla(ctx.tPierna[lado], y, 'b');
+                    var xcP = s * 0.65 * leerTabla(ctx.tPierna[lado], yc, 'a'), zcP = leerTabla(ctx.tPierna[lado], yc, 'b');
                     xr = mezcla(xr, xcP + (x - xcP) * fl, wl);
                     zr = mezcla(zr, zcP + (z - zcP) * fl, wl);
                 }
@@ -188,11 +217,11 @@ var Cuerpo3DNivan = (function () {
             var xa = x, ya = y, za = z;
             if (wt < 1) {
                 var ax = x < 0 ? -x : x, sg = x < 0 ? -1 : 1;
-                xa = x + sg * (desplHombro + (ax > 0.4 ? (ax - 0.4) * alargarBrazo : 0));
-                var rampa = ss((ax - 0.45) / 0.35);
+                xa = x + sg * (desplHombro + (ax > finBrazo ? (ax - finBrazo) * alargarBrazo : 0));
+                var rampa = ss((ax / k - 0.45) / 0.35);
                 var fa = 1 + (grosorBrazo - 1) * rampa;
-                var yc = leerTabla(ctx.tBrazo, ax, 'a'), zcB = leerTabla(ctx.tBrazo, ax, 'b');
-                ya = yc + (y - yc) * fa;
+                var yb = leerTabla(ctx.tBrazo, ax / k, 'a'), zcB = leerTabla(ctx.tBrazo, ax / k, 'b');
+                ya = yb + (y - yb) * fa;
                 za = zcB + (z - zcB) * fa;
             }
 
@@ -207,7 +236,7 @@ var Cuerpo3DNivan = (function () {
         return sy;
     }
 
-    var api = { BASE: BASE, POR_DEFECTO: POR_DEFECTO, LIMITES: LIMITES, preparar: preparar, aplicar: aplicar, resolver: resolver };
+    var api = { PERFILES: PERFILES, LIMITES: LIMITES, nombreGenero: nombreGenero, preparar: preparar, aplicar: aplicar, resolver: resolver };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     return api;
 })();

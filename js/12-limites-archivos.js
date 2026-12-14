@@ -742,134 +742,313 @@ async function iniciarCuerpo3D() {
         controles.minDistance = 0.5;
         controles.maxDistance = 40;
 
-        // Cargar el modelo.
+        // Cargar los modelos: hay uno por género (mujer y hombre).
+        // Se baja primero el del género elegido; el otro recién cuando la persona lo elige.
         const loader = new GLTFLoader();
+        const modelos = {};              // género -> modelo ya armado
+        const fallos = {};               // género -> cuándo falló la última descarga
+        let modeloActual = null;         // el que se está viendo
+        let generoPedido = null;         // el que se está bajando ahora
+        let escalaAnterior = null;
+        const anisotropia = Math.min(4, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
 
-        loader.load(
-            "/modelos/cuerpo3d.glb",
+        // Piso circular bajo los pies, para ubicar la altura (se acomoda al modelo que se ve).
+        const piso = new THREE.Mesh(
+            new THREE.CircleGeometry(1.3, 56),
+            new THREE.MeshBasicMaterial({ color: 0x1f1f22 })
+        );
+        piso.rotation.x = -Math.PI / 2;
+        piso.visible = false;
+        escena.add(piso);
 
-            function(gltf) {
+        function mostrarAvisoCarga() {
+            if (document.getElementById("visor3DCarga")) return;
+            const aviso = document.createElement("div");
+            aviso.className = "visor3DCarga";
+            aviso.id = "visor3DCarga";
+            aviso.textContent = "Cargando modelo 3D…";
+            visor.appendChild(aviso);
+        }
 
-                try {
+        function quitarAvisoCarga() {
+            const aviso = document.getElementById("visor3DCarga");
+            if (aviso) aviso.remove();
+        }
 
-                    // Buscamos la malla del cuerpo dentro del archivo.
-                    let malla = null;
-                    gltf.scene.traverse(function(hijo) {
-                        if (!malla && hijo.isMesh) malla = hijo;
+        // Las piezas del modelo vienen con puntos repetidos en las costuras de la textura.
+        // Para que la luz no muestre una raya en cada costura, las normales se calculan juntando esos puntos.
+        function gruposDePuntos(posiciones) {
+            const cantidad = posiciones.length / 3;
+            const ids = new Uint32Array(cantidad);
+            const mapa = new Map();
+            for (let i = 0; i < cantidad; i++) {
+                const clave = posiciones[i * 3] + "|" + posiciones[i * 3 + 1] + "|" + posiciones[i * 3 + 2];
+                let id = mapa.get(clave);
+                if (id === undefined) { id = mapa.size; mapa.set(clave, id); }
+                ids[i] = id;
+            }
+            return { ids: ids, cantidad: mapa.size };
+        }
+
+        function calcularNormales(pieza) {
+            const pos = pieza.posiciones, indice = pieza.indice, ids = pieza.grupos.ids;
+            const acumulado = pieza.acumulado, normales = pieza.normales;
+            acumulado.fill(0);
+            for (let t = 0; t < indice.length; t += 3) {
+                const a = indice[t] * 3, b = indice[t + 1] * 3, c = indice[t + 2] * 3;
+                const abx = pos[b] - pos[a], aby = pos[b + 1] - pos[a + 1], abz = pos[b + 2] - pos[a + 2];
+                const acx = pos[c] - pos[a], acy = pos[c + 1] - pos[a + 1], acz = pos[c + 2] - pos[a + 2];
+                const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+                const g0 = ids[indice[t]] * 3, g1 = ids[indice[t + 1]] * 3, g2 = ids[indice[t + 2]] * 3;
+                acumulado[g0] += nx; acumulado[g0 + 1] += ny; acumulado[g0 + 2] += nz;
+                acumulado[g1] += nx; acumulado[g1 + 1] += ny; acumulado[g1 + 2] += nz;
+                acumulado[g2] += nx; acumulado[g2 + 1] += ny; acumulado[g2 + 2] += nz;
+            }
+            for (let i = 0; i < ids.length; i++) {
+                const g = ids[i] * 3;
+                let nx = acumulado[g], ny = acumulado[g + 1], nz = acumulado[g + 2];
+                const largo = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+                normales[i * 3] = nx / largo; normales[i * 3 + 1] = ny / largo; normales[i * 3 + 2] = nz / largo;
+            }
+            pieza.geometria.attributes.normal.needsUpdate = true;
+        }
+
+        // Arma un modelo a partir del archivo: cuerpo, ojos, cejas, pestañas, dientes y lengua.
+        function armarModelo(genero, gltf) {
+
+            const encontradas = {};
+            gltf.scene.traverse(function(hijo) {
+                if (!hijo.isMesh) return;
+                const nombre = String(hijo.name || "").replace(/^m_/, "").replace(/_\d+$/, "");
+                if (!encontradas[nombre]) encontradas[nombre] = hijo;
+            });
+
+            const nombres = ["cuerpo", "ojos", "cejas", "pestanas", "dientes", "lengua"];
+            nombres.forEach(function(nombre) {
+                if (!encontradas[nombre]) throw new Error("Al modelo le falta la pieza: " + nombre);
+            });
+
+            // Todas las piezas comparten una sola lista de posiciones: el cuerpo primero y después lo de la cabeza.
+            let total = 0;
+            nombres.forEach(function(nombre) { total += encontradas[nombre].geometry.attributes.position.count; });
+            const original = new Float32Array(total * 3);
+            const posiciones = new Float32Array(total * 3);
+            let desde = 0;
+            const piezas = nombres.map(function(nombre) {
+                const malla = encontradas[nombre];
+                const g = malla.geometry;
+                const cantidad = g.attributes.position.count;
+                for (let i = 0; i < cantidad; i++) {
+                    original[(desde + i) * 3] = g.attributes.position.getX(i);
+                    original[(desde + i) * 3 + 1] = g.attributes.position.getY(i);
+                    original[(desde + i) * 3 + 2] = g.attributes.position.getZ(i);
+                }
+                const pieza = { nombre: nombre, malla: malla, desde: desde, cantidad: cantidad };
+                desde += cantidad;
+                return pieza;
+            });
+
+            // Cuánto pertenece cada punto del cuerpo a un brazo (viene guardado en el canal de color del archivo).
+            const cuerpoPieza = piezas[0];
+            const colores = cuerpoPieza.malla.geometry.attributes.color;
+            const pesoBrazo = new Float32Array(cuerpoPieza.cantidad);
+            if (colores) {
+                for (let i = 0; i < cuerpoPieza.cantidad; i++) pesoBrazo[i] = colores.getX(i);
+            }
+
+            const ctx = Cuerpo3DNivan.preparar(genero, original, cuerpoPieza.cantidad, pesoBrazo);
+
+            // Ancho de lado a lado con los brazos abiertos (para encuadrar la cámara).
+            let maxX = 0;
+            for (let i = 0; i < cuerpoPieza.cantidad; i++) {
+                const x = Math.abs(original[i * 3]);
+                if (x > maxX) maxX = x;
+            }
+
+            const grupo = new THREE.Group();
+            grupo.visible = false;
+
+            piezas.forEach(function(pieza) {
+                const origen = pieza.malla;
+                const geoOriginal = origen.geometry;
+                const matOriginal = origen.material;
+
+                pieza.posiciones = posiciones.subarray(pieza.desde * 3, (pieza.desde + pieza.cantidad) * 3);
+                pieza.posiciones.set(original.subarray(pieza.desde * 3, (pieza.desde + pieza.cantidad) * 3));
+                pieza.indice = geoOriginal.index.array;
+                pieza.grupos = gruposDePuntos(pieza.posiciones);
+                pieza.acumulado = new Float32Array(pieza.grupos.cantidad * 3);
+                pieza.normales = new Float32Array(pieza.cantidad * 3);
+
+                const geometria = new THREE.BufferGeometry();
+                geometria.setAttribute("position", new THREE.BufferAttribute(pieza.posiciones, 3));
+                geometria.setAttribute("normal", new THREE.BufferAttribute(pieza.normales, 3));
+                geometria.setAttribute("uv", geoOriginal.attributes.uv);
+                geometria.setIndex(geoOriginal.index);
+                pieza.geometria = geometria;
+
+                const mapa = matOriginal && matOriginal.map ? matOriginal.map : null;
+                if (mapa) mapa.anisotropy = anisotropia;
+
+                let material;
+                if (pieza.nombre === "cuerpo") {
+                    // Un poco más oscura que la textura pura: con las luces de la escena la piel se pasaba de clara.
+                    material = new THREE.MeshStandardMaterial({ map: mapa, color: 0xdcdcdc, roughness: 0.62, metalness: 0 });
+                } else if (pieza.nombre === "ojos") {
+                    material = new THREE.MeshStandardMaterial({ map: mapa, roughness: 0.2, metalness: 0 });
+                } else if (pieza.nombre === "cejas" || pieza.nombre === "pestanas") {
+                    material = new THREE.MeshStandardMaterial({
+                        map: mapa, roughness: 0.9, metalness: 0,
+                        transparent: true, alphaTest: 0.02, depthWrite: false, side: THREE.DoubleSide
                     });
-                    if (!malla) throw new Error("El GLB no tiene ninguna malla.");
-
-                    const geoOriginal = malla.geometry;
-                    const posOriginal = geoOriginal.attributes.position.array;
-
-                    // El archivo trae una forma extra "female" (cara de mujer).
-                    // GLTFLoader la deja como diferencias respecto del cuerpo base.
-                    const formas = geoOriginal.morphAttributes && geoOriginal.morphAttributes.position;
-                    const diferenciaMujer = formas && formas[0] ? formas[0].array : null;
-
-                    // Las medidas se aplican moviendo los puntos de la malla (ver js/46-cuerpo3d-medidas.js).
-                    const ctx = Cuerpo3DNivan.preparar(posOriginal, diferenciaMujer);
-
-                    const posiciones = new Float32Array(posOriginal.length);
-                    const geometria = new THREE.BufferGeometry();
-                    geometria.setAttribute("position", new THREE.BufferAttribute(posiciones, 3));
-                    geometria.setIndex(geoOriginal.index);
-
-                    const material = new THREE.MeshStandardMaterial({
-                        color: 0xe3b9a0,
-                        roughness: 0.62,
-                        metalness: 0
-                    });
-
-                    const cuerpo = new THREE.Mesh(geometria, material);
-                    // La malla cambia de tamaño al ajustar medidas: no dejamos que la cámara la descarte.
-                    cuerpo.frustumCulled = false;
-                    escena.add(cuerpo);
-
-                    // Piso circular bajo los pies, para ubicar la altura.
-                    const piso = new THREE.Mesh(
-                        new THREE.CircleGeometry(1.3, 56),
-                        new THREE.MeshBasicMaterial({ color: 0x1f1f22 })
-                    );
-                    piso.rotation.x = -Math.PI / 2;
-                    piso.position.y = ctx.yPies - 0.005;
-                    escena.add(piso);
-
-                    // El modelo original ya no se necesita.
-                    geoOriginal.dispose();
-
-                    const alturaModelo = ctx.yTope - ctx.yPies;
-                    const centroBase = (ctx.yTope + ctx.yPies) / 2;
-                    const ANCHO_BRAZOS = 3.2;
-                    let escalaAnterior = null;
-
-                    function redibujar() {
-                        const medidas = medidasCuerpo3DNivan();
-                        const escala = Cuerpo3DNivan.aplicar(ctx, medidas, posiciones);
-
-                        geometria.attributes.position.needsUpdate = true;
-                        geometria.computeVertexNormals();
-
-                        // Si cambió la altura, la cámara acompaña: el cuerpo se ve del mismo tamaño
-                        // en pantalla salvo por la diferencia, y se conserva el zoom/giro de la persona.
-                        const centroY = ctx.yPies + (centroBase - ctx.yPies) * escala;
-
-                        if (escalaAnterior === null) {
-                            const aspecto = Math.max(0.2, camara.aspect);
-                            const mitadFov = THREE.MathUtils.degToRad(camara.fov / 2);
-                            const distAlto = (alturaModelo * 1.18) / (2 * Math.tan(mitadFov));
-                            const distAncho = (ANCHO_BRAZOS * 1.1) / (2 * Math.tan(mitadFov) * aspecto);
-                            const distancia = Math.max(distAlto, distAncho);
-
-                            controles.target.set(0, centroBase, 0);
-                            camara.position.set(0, centroBase, distancia);
-                            camara.near = 0.05;
-                            camara.far = distancia * 20;
-                            camara.updateProjectionMatrix();
-                            controles.update();
-                        } else if (escala !== escalaAnterior) {
-                            const razon = escala / escalaAnterior;
-                            const desvio = camara.position.clone().sub(controles.target).multiplyScalar(razon);
-                            controles.target.set(0, centroY, 0);
-                            camara.position.copy(controles.target).add(desvio);
-                            controles.update();
-                        }
-                        escalaAnterior = escala;
-                    }
-
-                    cuerpo3DEstado = { redibujar: redibujar };
-                    redibujar();
-
-                    const aviso = document.getElementById("visor3DCarga");
-                    if (aviso) aviso.remove();
-
-                } catch (errorCuerpo) {
-
-                    console.error("❌ ERROR ARMANDO EL CUERPO 3D:", errorCuerpo);
-                    visor.dataset.modelo3dIniciado = "";
-                    bucle3DActivo = false;
-                    mostrarErrorVisor3D(visor, "No se pudo cargar el modelo 3D", "Hubo un problema armando el modelo 3D.");
+                } else if (pieza.nombre === "dientes") {
+                    material = new THREE.MeshStandardMaterial({ map: mapa, roughness: 0.4, metalness: 0 });
+                } else {
+                    material = new THREE.MeshStandardMaterial({ map: mapa, color: mapa ? 0xffffff : 0xc7545f, roughness: 0.5, metalness: 0 });
                 }
 
-            },
+                const malla = new THREE.Mesh(geometria, material);
+                // La malla cambia de tamaño al ajustar medidas: no dejamos que la cámara la descarte.
+                malla.frustumCulled = false;
+                if (pieza.nombre === "cejas" || pieza.nombre === "pestanas") malla.renderOrder = 2;
+                grupo.add(malla);
+                pieza.malla = malla;
 
-            function(progreso) {
+            });
 
-            },
+            escena.add(grupo);
 
-            function(error) {
+            return {
+                genero: genero,
+                ctx: ctx,
+                grupo: grupo,
+                piezas: piezas,
+                posiciones: posiciones,
+                alturaModelo: ctx.yTope - ctx.yPies,
+                centroBase: (ctx.yTope + ctx.yPies) / 2,
+                anchoBrazos: maxX * 2
+            };
+        }
 
-                console.error(
-                    "❌ ERROR CARGANDO EL GLB:",
-                    error
-                );
+        function pedirModelo(genero) {
 
-                // Se vuelve a intentar la próxima vez que se entre a esta pestaña.
-                visor.dataset.modelo3dIniciado = "";
-                bucle3DActivo = false;
-                mostrarErrorVisor3D(visor, "No se pudo cargar el modelo 3D", "Revisá tu conexión y volvé a entrar a esta pestaña.");
+            if (generoPedido === genero) return;
+            // Si falló hace poco no se insiste a cada cambio de medida.
+            if (fallos[genero] && Date.now() - fallos[genero] < 8000) return;
+
+            generoPedido = genero;
+            mostrarAvisoCarga();
+
+            loader.load(
+                Cuerpo3DNivan.PERFILES[genero].archivo,
+
+                function(gltf) {
+
+                    try {
+
+                        modelos[genero] = armarModelo(genero, gltf);
+                        generoPedido = null;
+                        quitarAvisoCarga();
+                        redibujar();
+
+                    } catch (errorCuerpo) {
+
+                        console.error("❌ ERROR ARMANDO EL CUERPO 3D:", errorCuerpo);
+                        generoPedido = null;
+                        falloModelo(genero, "Hubo un problema armando el modelo 3D.");
+                    }
+
+                },
+
+                undefined,
+
+                function(error) {
+
+                    console.error("❌ ERROR CARGANDO EL MODELO 3D:", error);
+                    generoPedido = null;
+                    falloModelo(genero, "Revisá tu conexión y volvé a entrar a esta pestaña.");
+                }
+            );
+        }
+
+        function falloModelo(genero, detalle) {
+
+            fallos[genero] = Date.now();
+
+            if (modeloActual) {
+                // Ya hay un modelo en pantalla: se sigue viendo ese.
+                quitarAvisoCarga();
+                return;
             }
-        );
+
+            // Se vuelve a intentar la próxima vez que se entre a esta pestaña.
+            visor.dataset.modelo3dIniciado = "";
+            bucle3DActivo = false;
+            mostrarErrorVisor3D(visor, "No se pudo cargar el modelo 3D", detalle);
+        }
+
+        // Dibuja el cuerpo del género elegido con las medidas que haya en pantalla.
+        function redibujar() {
+
+            const medidas = medidasCuerpo3DNivan();
+            const genero = Cuerpo3DNivan.nombreGenero(medidas.genero);
+            const modelo = modelos[genero];
+
+            if (!modelo) {
+                // Todavía no está bajado: se pide, y mientras tanto sigue el que se veía.
+                pedirModelo(genero);
+                return;
+            }
+
+            if (modeloActual !== modelo) {
+                if (modeloActual) modeloActual.grupo.visible = false;
+                modeloActual = modelo;
+                modelo.grupo.visible = true;
+                piso.visible = true;
+                piso.scale.setScalar(modelo.ctx.k);
+                piso.position.y = modelo.ctx.yPies - 0.005;
+                escalaAnterior = null;          // se encuadra la cámara de nuevo para este cuerpo
+            }
+
+            const ctx = modelo.ctx;
+            const escala = Cuerpo3DNivan.aplicar(ctx, medidas, modelo.posiciones);
+
+            modelo.piezas.forEach(function(pieza) {
+                pieza.geometria.attributes.position.needsUpdate = true;
+                calcularNormales(pieza);
+            });
+
+            // Si cambió la altura, la cámara acompaña: el cuerpo se ve del mismo tamaño
+            // en pantalla salvo por la diferencia, y se conserva el zoom/giro de la persona.
+            const centroY = ctx.yPies + (modelo.centroBase - ctx.yPies) * escala;
+
+            if (escalaAnterior === null) {
+                const aspecto = Math.max(0.2, camara.aspect);
+                const mitadFov = THREE.MathUtils.degToRad(camara.fov / 2);
+                const distAlto = (modelo.alturaModelo * 1.18) / (2 * Math.tan(mitadFov));
+                const distAncho = (modelo.anchoBrazos * 1.1) / (2 * Math.tan(mitadFov) * aspecto);
+                const distancia = Math.max(distAlto, distAncho);
+
+                controles.minDistance = modelo.alturaModelo * 0.13;
+                controles.maxDistance = modelo.alturaModelo * 10;
+                controles.target.set(0, modelo.centroBase, 0);
+                camara.position.set(0, modelo.centroBase, distancia);
+                camara.near = distancia * 0.01;
+                camara.far = distancia * 20;
+                camara.updateProjectionMatrix();
+                controles.update();
+            } else if (escala !== escalaAnterior) {
+                const razon = escala / escalaAnterior;
+                const desvio = camara.position.clone().sub(controles.target).multiplyScalar(razon);
+                controles.target.set(0, centroY, 0);
+                camara.position.copy(controles.target).add(desvio);
+                controles.update();
+            }
+            escalaAnterior = escala;
+        }
+
+        cuerpo3DEstado = { redibujar: redibujar };
+        redibujar();
 
         function animar() {
 

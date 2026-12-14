@@ -244,7 +244,12 @@ const MIGRACIONES = [
     CREATE INDEX push_usuario_idx ON push_suscripciones (usuario_id);`,
     // 19 · un mismo celular puede recibir los avisos de varias cuentas a la vez (también cuando no estás dentro de esa cuenta).
     `ALTER TABLE push_suscripciones DROP CONSTRAINT push_suscripciones_pkey;
-    ALTER TABLE push_suscripciones ADD PRIMARY KEY (endpoint, usuario_id);`
+    ALTER TABLE push_suscripciones ADD PRIMARY KEY (endpoint, usuario_id);`,
+    // 20 · PIN de seguridad de la cuenta (para ver y cerrar "Sesiones activas") y cuándo revisó cada sesión esa lista
+    `ALTER TABLE usuarios ADD COLUMN pin_hash TEXT;
+    ALTER TABLE usuarios ADD COLUMN pin_fallos INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE usuarios ADD COLUMN pin_bloqueo BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE sesiones ADD COLUMN revisada BIGINT NOT NULL DEFAULT 0;`
 ];
 
 async function migrar() {
@@ -278,7 +283,8 @@ function aUsuario(f) {
         id: f.id, nombre: f.nombre, apodo: f.apodo, idPublico: f.id_publico, nombreTienda: f.nombre_tienda,
         email: f.email, passwordHash: f.password_hash, pais: f.pais, foto: f.foto, bio: f.bio, bioTrabajo: f.bio_trabajo,
         verificacion: f.verificacion || null, baneo: f.baneo || null, perfil: f.perfil || null, creado: +f.creado,
-        desactivada: f.desactivada ? +f.desactivada : null
+        desactivada: f.desactivada ? +f.desactivada : null,
+        pinHash: f.pin_hash || null, pinFallos: +f.pin_fallos || 0, pinBloqueo: +f.pin_bloqueo || 0
     };
 }
 
@@ -325,12 +331,22 @@ async function crearSesion(s) {
     );
 }
 async function sesionPorHash(h) {
-    const r = await pool.query('SELECT h, usuario_id, creada, vence FROM sesiones WHERE h = $1', [h]);
+    const r = await pool.query('SELECT h, usuario_id, creada, vence, revisada FROM sesiones WHERE h = $1', [h]);
     const f = r.rows[0];
     if (!f) return null;
     if (+f.vence < Date.now()) { await borrarSesion(h); return null; }
-    return { h: f.h, usuarioId: f.usuario_id, creada: +f.creada, vence: +f.vence };
+    return { h: f.h, usuarioId: f.usuario_id, creada: +f.creada, vence: +f.vence, revisada: +f.revisada };
 }
+// ---- PIN y lista de sesiones ----
+async function pinGuardar(id, hash) { await pool.query('UPDATE usuarios SET pin_hash = $2, pin_fallos = 0, pin_bloqueo = 0 WHERE id = $1', [id, hash]); }
+async function pinFallo(id, fallos, bloqueo) { await pool.query('UPDATE usuarios SET pin_fallos = $2, pin_bloqueo = $3 WHERE id = $1', [id, fallos, bloqueo]); }
+async function sesionesDeUsuario(id) {
+    const r = await pool.query('SELECT h, creada, vence, ip, ua, revisada FROM sesiones WHERE usuario_id = $1 AND vence > $2 ORDER BY creada DESC', [id, Date.now()]);
+    return r.rows.map(function (f) { return { h: f.h, creada: +f.creada, vence: +f.vence, ip: f.ip, ua: f.ua, revisada: +f.revisada }; });
+}
+async function sesionRevisada(h, ts) { await pool.query('UPDATE sesiones SET revisada = $2 WHERE h = $1', [h, ts]); }
+async function borrarSesionDeUsuario(h, usuarioId) { const r = await pool.query('DELETE FROM sesiones WHERE h = $1 AND usuario_id = $2', [h, usuarioId]); return r.rowCount > 0; }
+async function borrarOtrasSesiones(usuarioId, hMantener) { await pool.query('DELETE FROM sesiones WHERE usuario_id = $1 AND h <> $2', [usuarioId, hMantener]); }
 async function borrarSesion(h) { await pool.query('DELETE FROM sesiones WHERE h = $1', [h]); }
 async function limpiarVencidas() { await pool.query('DELETE FROM sesiones WHERE vence < $1', [Date.now()]); }
 async function borrarSesionesDeUsuario(id) { await pool.query('DELETE FROM sesiones WHERE usuario_id = $1', [id]); }
@@ -813,5 +829,7 @@ module.exports = {
     crearBusqueda: crearBusqueda, busquedasAbiertas: busquedasAbiertas, busquedaPorId: busquedaPorId, busquedaAbiertaDe: busquedaAbiertaDe, cerrarBusqueda: cerrarBusqueda,
     tipo: 'postgres', listo: listo, cerrar: cerrar, tamanoBytes: tamanoBytes,
     usuarioPorEmail: usuarioPorEmail, usuarioPorId: usuarioPorId, crearUsuario: crearUsuario,
-    crearSesion: crearSesion, sesionPorHash: sesionPorHash, borrarSesion: borrarSesion, limpiarVencidas: limpiarVencidas
+    crearSesion: crearSesion, sesionPorHash: sesionPorHash, borrarSesion: borrarSesion, limpiarVencidas: limpiarVencidas,
+    pinGuardar: pinGuardar, pinFallo: pinFallo, sesionesDeUsuario: sesionesDeUsuario, sesionRevisada: sesionRevisada,
+    borrarSesionDeUsuario: borrarSesionDeUsuario, borrarOtrasSesiones: borrarOtrasSesiones
 };

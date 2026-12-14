@@ -57,6 +57,7 @@ async function crearUsuario(u, raizIdPublico) {
     return u;
 }
 async function crearSesion(s) {
+    s.revisada = 0;
     datos.sesiones.push(s);
     const suyas = datos.sesiones.filter(function (x) { return x.usuarioId === s.usuarioId; });
     if (suyas.length > MAX_SESIONES_POR_USUARIO) {
@@ -70,6 +71,34 @@ async function sesionPorHash(h) {
     if (!s) return null;
     if (s.vence < Date.now()) { await borrarSesion(h); return null; }
     return s;
+}
+// ---- PIN y lista de sesiones ----
+async function pinGuardar(id, hash) {
+    const u = datos.usuarios.find(function (x) { return x.id === id; });
+    if (u) { u.pinHash = hash; u.pinFallos = 0; u.pinBloqueo = 0; guardar(); }
+}
+async function pinFallo(id, fallos, bloqueo) {
+    const u = datos.usuarios.find(function (x) { return x.id === id; });
+    if (u) { u.pinFallos = fallos; u.pinBloqueo = bloqueo; guardar(); }
+}
+async function sesionesDeUsuario(id) {
+    return datos.sesiones.filter(function (x) { return x.usuarioId === id && x.vence > Date.now(); })
+        .sort(function (a, b) { return b.creada - a.creada; })
+        .map(function (x) { return { h: x.h, creada: x.creada, vence: x.vence, ip: x.ip || '', ua: x.ua || '', revisada: x.revisada || 0 }; });
+}
+async function sesionRevisada(h, ts) {
+    const s = datos.sesiones.find(function (x) { return x.h === h; });
+    if (s) { s.revisada = ts; guardar(); }
+}
+async function borrarSesionDeUsuario(h, usuarioId) {
+    const antes = datos.sesiones.length;
+    datos.sesiones = datos.sesiones.filter(function (x) { return !(x.h === h && x.usuarioId === usuarioId); });
+    if (datos.sesiones.length !== antes) { guardar(); return true; }
+    return false;
+}
+async function borrarOtrasSesiones(usuarioId, hMantener) {
+    datos.sesiones = datos.sesiones.filter(function (x) { return x.usuarioId !== usuarioId || x.h === hMantener; });
+    guardar();
 }
 async function borrarSesion(h) {
     datos.sesiones = datos.sesiones.filter(function (x) { return x.h !== h; });
@@ -540,5 +569,7 @@ module.exports = {
     cambiarPassword: cambiarPassword, borrarSesionesDeUsuario: borrarSesionesDeUsuario,
     tipo: 'archivo', DIR: DIR, listo: Promise.resolve(), cerrar: cerrar,
     usuarioPorEmail: usuarioPorEmail, usuarioPorId: usuarioPorId, crearUsuario: crearUsuario,
-    crearSesion: crearSesion, sesionPorHash: sesionPorHash, borrarSesion: borrarSesion, limpiarVencidas: limpiarVencidas
+    crearSesion: crearSesion, sesionPorHash: sesionPorHash, borrarSesion: borrarSesion, limpiarVencidas: limpiarVencidas,
+    pinGuardar: pinGuardar, pinFallo: pinFallo, sesionesDeUsuario: sesionesDeUsuario, sesionRevisada: sesionRevisada,
+    borrarSesionDeUsuario: borrarSesionDeUsuario, borrarOtrasSesiones: borrarOtrasSesiones
 };
