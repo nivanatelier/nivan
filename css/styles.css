@@ -5754,3 +5754,19 @@ body.favoritosSobreCarritoNivan .modalProducto { z-index: 10003; }
 /* COLECCIÓN NIVAN: el botón del Panel de Vendedor (solo cuentas oficiales) va de otro color, y la sección con los outfits. */
 .listaVender button.botonColeccionNivan { font-weight: 800; letter-spacing: .3px; }
 .sinOutfitsColeccionNivan { text-align: center; color: #d7dadc; padding: 40px 20px; font-size: 14px; }
+
+/* Circulito rojo: hay una sesión nueva en otro dispositivo (Privacidad y seguridad › Sesiones activas) */
+.conPuntoRojoNivan { position: relative; }
+.conPuntoRojoNivan::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #e53935;
+    box-shadow: 0 0 0 2px #fff;
+    pointer-events: none;
+}
+#perfilLateralBtn.conPuntoRojoNivan::after { top: 2px; right: 2px; }
