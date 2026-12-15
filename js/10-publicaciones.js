@@ -2035,6 +2035,10 @@ function publicarProducto() {
         return;
     }
 
+    // Los accesorios no llevan talle ni medidas: si no se eligió ninguno, queda "Único".
+    const esAccesorio = document.getElementById("categoriaPublicacion").value === "Accesorios";
+    if (esAccesorio && !talles.length) talles.push("Único");
+
     if (!talles.length) {
         alert("Elegí al menos un talle.");
         return;
@@ -2061,7 +2065,7 @@ function publicarProducto() {
     const tablaMedidas = {};
 
     talles.forEach(function(talle) {
-        if (talle === "A medida") return;
+        if (esAccesorio || talle === "A medida") return;
 
         const idSeguro = idTallePublicacion(talle);
 

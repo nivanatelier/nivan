@@ -3,7 +3,7 @@
 // La forma se esculpe tocando el cuerpo y arrastrando (pincel: calcularPincel / esculpir, más abajo).
 // Hay dos modelos (modelos/cuerpo3d-mujer.glb y modelos/cuerpo3d-hombre.glb), cada uno con su cuerpo, ojos, cejas, pestañas, dientes y lengua.
 // No usa el esqueleto: se deforma por zonas (busto, cintura, cadera, muslos, brazos y altura).
-// La grasa corporal engrosa TODO el cuerpo: torso (cintura, panza, cadera, busto), muslos y brazos. Hacia el lado "delgado" cambia menos que hacia el lado "con grasa".
+// La grasa corporal engrosa TODO el cuerpo: torso (cintura, panza, cadera, busto), muslos y brazos. Hacia el lado "delgado" cambia un poco menos que hacia el lado "con grasa" (85 %).
 // Es solo matemática sobre listas de números, no usa Three.js: lo usa iniciarCuerpo3D() (12-limites-archivos.js).
 var Cuerpo3DNivan = (function () {
     'use strict';
@@ -183,7 +183,7 @@ var Cuerpo3DNivan = (function () {
 
         // Grasa corporal (-1 a 1). Sobre el torso pesa más hacia arriba que hacia abajo: ser muy flaco no achica tanto como engordar agranda.
         var gr = r.grasa, mu = r.musc;
-        var gt = gr >= 0 ? gr : 0.6 * gr;
+        var gt = gr >= 0 ? gr : 0.85 * gr;
         var fBg = fB * (1 + GRASA.busto * gt);
         var fCg = fC * (1 + GRASA.cintura * gt);
         var fHg = fH * (1 + GRASA.cadera * gt);
@@ -194,7 +194,7 @@ var Cuerpo3DNivan = (function () {
         // Grosor extra de brazos y piernas por grasa y musculatura.
         var grosorBrazo = 1 + 0.20 * gr + 0.16 * mu;
         var yPies = ctx.yPies;
-        var desplHombro = (fHombro * ws - 1) * ctx.perfil.hombroX;
+        var desplHombro = (fHombro * (1 + GRASA.hombro * gt) * ws - 1) * ctx.perfil.hombroX;   // los brazos acompañan al hombro también cuando cambia la grasa
         var alargarBrazo = (sy - 1) * 0.8;
         var finBrazo = 0.4 * k;
 
@@ -212,7 +212,7 @@ var Cuerpo3DNivan = (function () {
                 var zc = leerTabla(ctx.tTorso, yc, 'a');
                 var xr = x * f, zr = zc + (z - zc) * f;
                 // Panza: la parte de adelante del abdomen (entre la cintura y la cadera) se adelanta; la espalda no se mueve.
-                if (panza !== 0) zr += panza * gauss(yc, -0.37, 0.19) * ss((z - zc) / (0.4 * k));
+                if (panza !== 0) zr += panza * gauss(yc, -0.37, 0.24) * ss((z - zc) / (0.4 * k));
                 var wl = ss((Y_ENTREPIERNA - yc) / 0.16);   // por debajo de la entrepierna, cada pierna se escala por su cuenta
                 if (wl > 0) {
                     var lado = x > 0 ? 0 : 1, s = x > 0 ? 1 : -1;
@@ -267,8 +267,7 @@ var Cuerpo3DNivan = (function () {
                 var dx = pos[i * 3] - ce.p[0], dy = pos[i * 3 + 1] - ce.p[1], dz = pos[i * 3 + 2] - ce.p[2];
                 var d2 = dx * dx + dy * dy + dz * dz;
                 if (d2 >= r2) continue;
-                // Campana suave (1 - d²/r²)²: plana en el centro y sin arista en el borde, así la piel se estira como carne y no como un pellizco.
-                var u = 1 - d2 / r2, peso = u * u;
+                var peso = ss(1 - Math.sqrt(d2) / radio);
                 if (peso <= 0) continue;
                 var mira = nor[i * 3] * ce.n[0] + nor[i * 3 + 1] * ce.n[1] + nor[i * 3 + 2] * ce.n[2];
                 peso *= ss(mira / 0.5);
@@ -292,17 +291,82 @@ var Cuerpo3DNivan = (function () {
             var y = pincel.off0[k * 3 + 1] + pincel.dir[k * 3 + 1] * f;
             var z = pincel.off0[k * 3 + 2] + pincel.dir[k * 3 + 2] * f;
             var largo = Math.sqrt(x * x + y * y + z * z);
-            // Tope blando: hasta el 60 % del máximo es libre; de ahí en adelante la piel se va poniendo más resistente hasta frenar en el tope.
-            // Solo se frena si este trazo está agrandando el corrimiento: tocar sin mover nunca cambia lo que ya estaba.
-            var ant = Math.sqrt(pincel.off0[k * 3] * pincel.off0[k * 3] + pincel.off0[k * 3 + 1] * pincel.off0[k * 3 + 1] + pincel.off0[k * 3 + 2] * pincel.off0[k * 3 + 2]);
-            var rodilla = tope * 0.6;
-            if (largo > rodilla && largo > ant + 1e-9) {
-                var nuevo = rodilla + (tope - rodilla) * Math.tanh((largo - rodilla) / (tope - rodilla));
-                if (nuevo < ant) nuevo = ant;
-                var e = nuevo / largo; x *= e; y *= e; z *= e;
-            }
+            if (largo > tope) { var e = tope / largo; x *= e; y *= e; z *= e; }
             desplaz[i * 3] = x; desplaz[i * 3 + 1] = y; desplaz[i * 3 + 2] = z;
         }
+    }
+
+    // ================== PARTES DEL CUERPO: se agrandan enteras, proporcionalmente (sin bultos) ==================
+    var ZONAS = { hombros: 'Hombros', pecho: 'Pecho', espalda: 'Espalda', cintura: 'Cintura', panza: 'Panza', cadera: 'Caderas',
+        gluteos: 'Glúteos', muslos: 'Muslos', pantorrillas: 'Pantorrillas', brazos: 'Brazos', antebrazos: 'Antebrazos' };
+
+    function banda(v, desde, hasta, f) { return ss((v - desde) / f + 0.5) * ss((hasta - v) / f + 0.5); }
+
+    // Cuánto pertenece el punto i a una zona (0 a 1).
+    function pesoZona(ctx, pos, i, zona, maxBrazo) {
+        var k = ctx.k, x = pos[i * 3], ax = Math.abs(x) / k, z = pos[i * 3 + 2], yc = ctx.yc[i];
+        var wt = ctx.pesoTorso[i], jx = ctx.perfil.hombroX / k;
+        if (zona === 'hombros') return ss((1 - Math.hypot(ax - jx, yc - 0.42) / 0.34) * 1.7);
+        if (zona === 'brazos' || zona === 'antebrazos') {
+            var t = (ax - jx) / (maxBrazo - jx);
+            return (1 - wt) * (zona === 'brazos' ? banda(t, 0.1, 0.43, 0.14) : banda(t, 0.49, 0.77, 0.12));
+        }
+        var dz = (z - leerTabla(ctx.tTorso, yc, 'a')) / k;
+        var frente = ss(dz / 0.14 + 0.3), atras = ss(-dz / 0.14 + 0.3);
+        if (zona === 'pecho') return wt * banda(yc, 0.02, 0.33, 0.18) * frente * banda(ax, -1, 0.36, 0.14);
+        if (zona === 'espalda') return wt * banda(yc, 0.0, 0.5, 0.2) * atras * banda(ax, -1, 0.38, 0.14);
+        if (zona === 'cintura') return wt * banda(yc, -0.36, 0.02, 0.24);
+        if (zona === 'panza') return wt * banda(yc, -0.54, -0.14, 0.22) * frente * banda(ax, -1, 0.22, 0.16);
+        if (zona === 'cadera') return wt * banda(yc, -0.84, -0.42, 0.24);
+        if (zona === 'gluteos') return wt * banda(yc, -0.88, -0.48, 0.24) * atras;
+        if (zona === 'muslos') return wt * banda(yc, -1.55, -0.95, 0.3);
+        if (zona === 'pantorrillas') return wt * banda(yc, -2.35, -1.88, 0.3);
+        return 0;
+    }
+
+    function maximoBrazo(ctx, pos) {
+        var m = 0;
+        for (var i = 0; i < ctx.nCuerpo; i++) if (ctx.pesoTorso[i] < 0.5) m = Math.max(m, Math.abs(pos[i * 3]) / ctx.k);
+        return m || 1.3;
+    }
+
+    // Qué parte se tocó (i = un punto del triángulo tocado). Cabeza, manos y pies no cambian.
+    function zonaEn(ctx, pos, i) {
+        var max = maximoBrazo(ctx, pos), mejor = null, valor = 0.3;
+        var prioridad = { panza: 1.15, gluteos: 1.15, pecho: 1.1, hombros: 1.05 };
+        Object.keys(ZONAS).forEach(function (z) {
+            var v = pesoZona(ctx, pos, i, z, max) * (prioridad[z] || 1);
+            if (v > valor) { valor = v; mejor = z; }
+        });
+        return mejor;
+    }
+
+    // Igual formato que calcularPincel, así sirven esculpir / deshacer / guardar.
+    // "dir" es la distancia al eje de esa parte: la cantidad del arrastre es un porcentaje (0,2 = 20 % más grande).
+    function calcularZona(ctx, pos, zona, lado, desplaz) {
+        var idx = [], w = [], dir = [], off0 = [], max = maximoBrazo(ctx, pos), k = ctx.k;
+        var pareja = !/^(cintura|panza|cadera|espalda)$/.test(zona);
+        for (var i = 0; i < ctx.nCuerpo; i++) {
+            var peso = pesoZona(ctx, pos, i, zona, max);
+            var x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], yc = ctx.yc[i], s = x > 0 ? 1 : -1;
+            if (lado && pareja) peso *= ss(x * lado / (0.08 * k) + 0.5);
+            if (peso <= 0.001) continue;
+            var dx = 0, dy = 0, dz = 0;
+            if (zona === 'brazos' || zona === 'antebrazos') {
+                dy = y - leerTabla(ctx.tBrazo, Math.abs(x) / k, 'a'); dz = z - leerTabla(ctx.tBrazo, Math.abs(x) / k, 'b');
+            } else if (zona === 'muslos' || zona === 'pantorrillas') {
+                var t = ctx.tPierna[x > 0 ? 0 : 1];
+                dx = x - s * 0.85 * leerTabla(t, yc, 'a'); dz = z - leerTabla(t, yc, 'b');
+            } else if (zona === 'hombros') {
+                dx = (x - s * ctx.perfil.hombroX) * 0.8; dy = (y - ctx.perfil.y.hombro + 0.1 * k) * 0.8; dz = (z - leerTabla(ctx.tTorso, yc, 'a')) * 0.8;
+            } else {
+                dz = z - leerTabla(ctx.tTorso, yc, 'a');
+                dx = x * (zona === 'pecho' || zona === 'gluteos' ? 0.35 : (zona === 'panza' || zona === 'espalda' ? 0.2 : 1));
+            }
+            idx.push(i); w.push(peso); dir.push(dx, dy, dz);
+            off0.push(desplaz[i * 3], desplaz[i * 3 + 1], desplaz[i * 3 + 2]);
+        }
+        return { idx: Int32Array.from(idx), w: Float32Array.from(w), dir: Float32Array.from(dir), off0: Float32Array.from(off0), tope: PINCEL_TOPE };
     }
 
     // Guardado: solo los puntos movidos, en milésimas de unidad (enteros), para que quepa en el almacenamiento del celular.
@@ -325,7 +389,7 @@ var Cuerpo3DNivan = (function () {
         return true;
     }
 
-    var api = { PERFILES: PERFILES, LIMITES: LIMITES, nombreGenero: nombreGenero, preparar: preparar, aplicar: aplicar, resolver: resolver,
+    var api = { ZONAS: ZONAS, zonaEn: zonaEn, calcularZona: calcularZona, PERFILES: PERFILES, LIMITES: LIMITES, nombreGenero: nombreGenero, preparar: preparar, aplicar: aplicar, resolver: resolver,
         calcularPincel: calcularPincel, esculpir: esculpir, serializarForma: serializarForma, leerForma: leerForma, PINCEL_TOPE: PINCEL_TOPE };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     return api;

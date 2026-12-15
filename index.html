@@ -909,7 +909,19 @@
             <div class="controlesDivisor"></div>
             <div class="controlesRopa">
                 <h4>Elegí tu ropa</h4>
-                <button type="button" class="botonArmario" onclick="alert('Próximamente: tu armario.')">Armario</button>
+                <button type="button" class="botonArmario" onclick="var p=document.getElementById('prendasArmario');p.hidden=!p.hidden">Armario</button>
+                <div id="prendasArmario" hidden>
+                    <button type="button" class="botonArmario" aria-pressed="false" onclick="ponerPrendaNivan(this,'remera','Remera básica')">Remera básica</button>
+                    <button type="button" class="botonArmario" aria-pressed="false" onclick="ponerPrendaNivan(this,'pantalon','Pantalón básico')">Pantalón básico</button>
+                </div>
+                <script>
+                    function ponerPrendaNivan(boton, tipo, nombre) {
+                        window.ropaNivan = window.ropaNivan || {};
+                        var puesta = window.ropaNivan[tipo] = !window.ropaNivan[tipo];
+                        boton.textContent = (puesta ? '✓ ' : '') + nombre;
+                        boton.setAttribute('aria-pressed', puesta);
+                    }
+                </script>
             </div>
         </div>
 
@@ -1729,9 +1741,11 @@
             <option value="Vestidos">Vestidos</option>
             <option value="Tops">Tops</option>
             <option value="Remeras">Remeras</option>
+            <option value="Blusas">Blusas</option>
             <option value="Pantalones">Pantalones</option>
             <option value="Faldas">Faldas</option>
             <option value="Camperas">Camperas</option>
+            <option value="Accesorios">Accesorios</option>
             <option value="Otro">Otro</option>
         </select>
     </div>

@@ -813,6 +813,93 @@ async function iniciarCuerpo3D() {
             pieza.geometria.attributes.normal.needsUpdate = true;
         }
 
+        // ---------- OJOS ----------
+        // La textura trae la pupila y un iris oscuro que ocupaban todo lo que se ve entre los párpados: los ojos parecían negros.
+        // Se agranda la parte blanca (el iris queda más chico) y se aclara el iris; la pupila sigue negra.
+        const PUPILAS_OJOS = [[362.1 / 512, 152.6 / 512], [151.2 / 512, 360.1 / 512]];
+        const ESCALA_UV_OJOS = 1.25;
+
+        function uvOjos(uvOriginal) {
+            const n = uvOriginal.count, arr = new Float32Array(n * 2);
+            for (let i = 0; i < n; i++) {
+                const u = uvOriginal.getX(i), v = uvOriginal.getY(i);
+                const a = PUPILAS_OJOS[0], b = PUPILAS_OJOS[1];
+                const c = ((u - a[0]) * (u - a[0]) + (v - a[1]) * (v - a[1])) <= ((u - b[0]) * (u - b[0]) + (v - b[1]) * (v - b[1])) ? a : b;
+                arr[i * 2] = c[0] + (u - c[0]) * ESCALA_UV_OJOS;
+                arr[i * 2 + 1] = c[1] + (v - c[1]) * ESCALA_UV_OJOS;
+            }
+            return new THREE.BufferAttribute(arr, 2);
+        }
+
+        function aclararTexturaOjos(mapa) {
+            try {
+                const img = mapa && mapa.image;
+                const w = img && (img.width || img.naturalWidth), h = img && (img.height || img.naturalHeight);
+                if (!w || !h) return mapa;
+                const lienzo = document.createElement("canvas");
+                lienzo.width = w; lienzo.height = h;
+                const c = lienzo.getContext("2d", { willReadFrequently: true });
+                c.drawImage(img, 0, 0);
+                const datos = c.getImageData(0, 0, w, h), d = datos.data;
+                for (let i = 0; i < d.length; i += 4) {
+                    const r = d[i], g = d[i + 1], b = d[i + 2];
+                    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                    // 0 en la pupila (muy oscura), 1 desde el iris hacia afuera.
+                    let k = (lum - 22) / 38; k = k < 0 ? 0 : (k > 1 ? 1 : k);
+                    const f = 1 + 0.95 * k * (1 - lum / 255);
+                    d[i] = Math.min(255, r * f); d[i + 1] = Math.min(255, g * f); d[i + 2] = Math.min(255, b * f);
+                }
+                c.putImageData(datos, 0, 0);
+                const nueva = new THREE.CanvasTexture(lienzo);
+                nueva.flipY = mapa.flipY;
+                nueva.colorSpace = mapa.colorSpace;
+                nueva.wrapS = mapa.wrapS; nueva.wrapT = mapa.wrapT;
+                nueva.anisotropy = mapa.anisotropy;
+                nueva.generateMipmaps = true;
+                nueva.minFilter = THREE.LinearMipmapLinearFilter;
+                return nueva;
+            } catch (e) {
+                return mapa;
+            }
+        }
+
+        // ---------- RESPIRACIÓN ----------
+        // Se hace en la placa de video (no toca las posiciones del cuerpo): el pecho y la panza se expanden un poco,
+        // y los hombros y la cabeza suben apenas. Así no choca con esculpir ni con los deslizadores.
+        const reducirMovimiento = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        const SEGUNDOS_RESPIRACION = 4.2;
+        const CODIGO_RESPIRACION = [
+            "vec3 transformed = vec3( position );",
+            "{",
+            "  float y = position.y;",
+            "  float s = uResp * uAmp;",
+            "  float tronco = 1.0 - clamp(aBrazo, 0.0, 1.0);",
+            "  float dP = y - (uYBusto - 0.25);",
+            "  float dV = (y - 0.5 * (uYCintura + uYCadera)) / 0.9;",
+            "  float wPecho = exp(-dP * dP);",
+            "  float wVientre = exp(-dV * dV);",
+            "  float f = 1.0 + s * (0.055 * wPecho + 0.04 * wVientre) * tronco;",
+            "  transformed.x *= f;",
+            "  transformed.z = uZc + (transformed.z - uZc) * f;",
+            "  transformed.z += s * (0.06 * wPecho + 0.04 * wVientre) * tronco * step(uZc, position.z);",
+            "  float wHombro = smoothstep(uYCintura, uYHombro, y);",
+            "  transformed.y += s * 0.13 * wHombro;",
+            "  float alto = max(y - uPies, 0.0);",
+            "  transformed.x += sin(uT * 0.8) * 0.007 * alto * uAmp;",
+            "  transformed.z += sin(uT * 0.55 + 1.3) * 0.004 * alto * uAmp;",
+            "}"
+        ].join("\n");
+
+        function agregarRespiracion(material, u) {
+            material.onBeforeCompile = function(shader) {
+                Object.keys(u).forEach(function(k) { shader.uniforms[k] = u[k]; });
+                shader.vertexShader =
+                    "uniform float uT;\nuniform float uPies;\nuniform float uResp;\nuniform float uAmp;\nuniform float uYBusto;\nuniform float uYCintura;\nuniform float uYCadera;\nuniform float uYHombro;\nuniform float uZc;\nattribute float aBrazo;\n" +
+                    shader.vertexShader.replace("#include <begin_vertex>", CODIGO_RESPIRACION);
+            };
+            material.customProgramCacheKey = function() { return "respira-nivan-1"; };
+        }
+
         // Arma un modelo a partir del archivo: cuerpo, ojos, cejas, pestañas, dientes y lengua.
         function armarModelo(genero, gltf) {
 
@@ -858,6 +945,19 @@ async function iniciarCuerpo3D() {
 
             const ctx = Cuerpo3DNivan.preparar(genero, original, cuerpoPieza.cantidad, pesoBrazo);
 
+            // Datos de la respiración: alturas del cuerpo y centro del torso hacia adelante/atrás.
+            const yRef = ctx.perfil.y;
+            let sumaZ = 0, cuentaZ = 0;
+            for (let i = 0; i < cuerpoPieza.cantidad; i++) {
+                const yy = original[i * 3 + 1];
+                if (Math.abs(original[i * 3]) < 0.5 && yy > yRef.cintura && yy < yRef.busto) { sumaZ += original[i * 3 + 2]; cuentaZ++; }
+            }
+            const respira = {
+                uResp: { value: 0 }, uAmp: { value: 0 }, uT: { value: 0 }, uPies: { value: yRef.pies },
+                uYBusto: { value: yRef.busto }, uYCintura: { value: yRef.cintura }, uYCadera: { value: yRef.cadera }, uYHombro: { value: yRef.hombro },
+                uZc: { value: cuentaZ ? sumaZ / cuentaZ : 0 }
+            };
+
             // Ancho de lado a lado con los brazos abiertos (para encuadrar la cámara).
             let maxX = 0;
             for (let i = 0; i < cuerpoPieza.cantidad; i++) {
@@ -883,11 +983,13 @@ async function iniciarCuerpo3D() {
                 const geometria = new THREE.BufferGeometry();
                 geometria.setAttribute("position", new THREE.BufferAttribute(pieza.posiciones, 3));
                 geometria.setAttribute("normal", new THREE.BufferAttribute(pieza.normales, 3));
-                geometria.setAttribute("uv", geoOriginal.attributes.uv);
+                geometria.setAttribute("uv", pieza.nombre === "ojos" ? uvOjos(geoOriginal.attributes.uv) : geoOriginal.attributes.uv);
+                geometria.setAttribute("aBrazo", new THREE.BufferAttribute(pieza.nombre === "cuerpo" ? pesoBrazo : new Float32Array(pieza.cantidad), 1));
                 geometria.setIndex(geoOriginal.index);
                 pieza.geometria = geometria;
 
-                const mapa = matOriginal && matOriginal.map ? matOriginal.map : null;
+                let mapa = matOriginal && matOriginal.map ? matOriginal.map : null;
+                if (pieza.nombre === "ojos" && mapa) mapa = aclararTexturaOjos(mapa);
                 if (mapa) mapa.anisotropy = anisotropia;
 
                 let material;
@@ -907,6 +1009,7 @@ async function iniciarCuerpo3D() {
                     material = new THREE.MeshStandardMaterial({ map: mapa, color: mapa ? 0xffffff : 0xc7545f, roughness: 0.5, metalness: 0 });
                 }
 
+                agregarRespiracion(material, respira);
                 const malla = new THREE.Mesh(geometria, material);
                 // La malla cambia de tamaño al ajustar medidas: no dejamos que la cámara la descarte.
                 malla.frustumCulled = false;
@@ -931,6 +1034,7 @@ async function iniciarCuerpo3D() {
                 baseCuerpo: new Float32Array(cuerpoPieza.cantidad * 3),
                 ctx: ctx,
                 grupo: grupo,
+                respira: respira,
                 piezas: piezas,
                 posiciones: posiciones,
                 alturaModelo: ctx.yTope - ctx.yPies,
@@ -1067,8 +1171,8 @@ async function iniciarCuerpo3D() {
 
         // ================== ESCULPIR: tocar una parte del cuerpo y arrastrar ==================
         // Tocar el cuerpo y arrastrar hacia afuera agranda esa parte; hacia adentro la achica. Tocar fuera del cuerpo gira el modelo.
-        const RADIOS_PINCEL = [{ nombre: "Chico", f: 0.055 }, { nombre: "Mediano", f: 0.09 }, { nombre: "Grande", f: 0.145 }];
-        const herr = { esculpir: true, simetria: true, radio: 1, historial: [] };
+        const herr = { esculpir: true, simetria: true, parte: null, historial: [] };
+        let malla3D = null;   // la malla que se dibuja sobre la parte tocada
         const rayo = new THREE.Raycaster();
         let trazo = null;
 
@@ -1076,7 +1180,6 @@ async function iniciarCuerpo3D() {
         barra.className = "visorHerramientas";
         barra.innerHTML =
             '<button type="button" data-herr="modo"></button>' +
-            '<button type="button" data-herr="pincel"></button>' +
             '<button type="button" data-herr="simetria"></button>' +
             '<button type="button" data-herr="deshacer">↩ Deshacer</button>' +
             '<button type="button" data-herr="reiniciar">⟲ Reiniciar</button>';
@@ -1087,11 +1190,11 @@ async function iniciarCuerpo3D() {
 
         function pintarHerramientas() {
             barra.querySelector('[data-herr="modo"]').textContent = herr.esculpir ? "✏️ Esculpir" : "🔄 Girar";
-            barra.querySelector('[data-herr="pincel"]').textContent = "◉ Pincel: " + RADIOS_PINCEL[herr.radio].nombre;
             barra.querySelector('[data-herr="simetria"]').textContent = "⇄ Simetría " + (herr.simetria ? "sí" : "no");
             barra.querySelector('[data-herr="deshacer"]').disabled = herr.historial.length === 0;
             ayuda.textContent = herr.esculpir
-                ? "Tocá una parte del cuerpo y arrastrá hacia afuera para agrandarla o hacia adentro para achicarla. Tocá afuera del cuerpo para girar."
+                ? (herr.parte ? Cuerpo3DNivan.ZONAS[herr.parte] + ": arrastrá hacia arriba o hacia afuera para agrandar, hacia abajo o adentro para achicar."
+                    : "Tocá una parte del cuerpo y arrastrá para agrandarla o achicarla. Tocá afuera para girar.")
                 : "Modo girar: arrastrá para dar la vuelta al modelo. Tocá ✏️ para volver a esculpir.";
         }
 
@@ -1114,8 +1217,8 @@ async function iniciarCuerpo3D() {
             const boton = e.target.closest("button");
             if (!boton || !modeloActual) return;
             const que = boton.getAttribute("data-herr");
+            if (que !== "simetria") quitarMalla();
             if (que === "modo") herr.esculpir = !herr.esculpir;
-            else if (que === "pincel") herr.radio = (herr.radio + 1) % RADIOS_PINCEL.length;
             else if (que === "simetria") herr.simetria = !herr.simetria;
             else if (que === "deshacer") {
                 const ultimo = herr.historial.pop();
@@ -1136,11 +1239,41 @@ async function iniciarCuerpo3D() {
         });
         pintarHerramientas();
 
-        // Pone la forma del trazo con "valor" de arrastre y actualiza la malla en pantalla.
-        function aplicarTrazo(t, valor) {
-            const m = t.modelo;
-            Cuerpo3DNivan.esculpir(m.desplaz, t.pincel, valor, m.alturaModelo);
-            const pos = m.posiciones, base = m.baseCuerpo, d = m.desplaz, idx = t.pincel.idx;
+        function quitarMalla() {
+            herr.parte = null;
+            if (!malla3D) return;
+            malla3D.parent.remove(malla3D);
+            malla3D.geometry.dispose(); malla3D.material.dispose();
+            malla3D = null;
+        }
+
+        function mostrarMalla(m, zona) {
+            quitarMalla();
+            const cuerpo = m.piezas[0], enZona = new Uint8Array(cuerpo.cantidad);
+            zona.idx.forEach(function(i, n) { if (zona.w[n] > 0.15) enZona[i] = 1; });
+            const caras = [], ind = cuerpo.indice;
+            for (let i = 0; i < ind.length; i += 3) {
+                if (enZona[ind[i]] && enZona[ind[i + 1]] && enZona[ind[i + 2]]) caras.push(ind[i], ind[i + 1], ind[i + 2]);
+            }
+            // Comparte las posiciones con el cuerpo, así la malla crece junto con la piel.
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute("position", cuerpo.geometria.attributes.position);
+            if (cuerpo.geometria.attributes.aBrazo) geo.setAttribute("aBrazo", cuerpo.geometria.attributes.aBrazo);
+            geo.setIndex(caras);
+            const mat = new THREE.MeshBasicMaterial({ color: 0x1f8fff, wireframe: true, transparent: true, opacity: 0.7 });
+            if (m.respira) agregarRespiracion(mat, m.respira);
+            malla3D = new THREE.Mesh(geo, mat);
+            malla3D.frustumCulled = false;
+            malla3D.renderOrder = 2;
+            cuerpo.malla.add(malla3D);
+        }
+
+        function actualizarTrazo() {
+            if (!trazo) return;
+            trazo.pendiente = false;
+            const m = trazo.modelo, cant = m.piezas[0].cantidad;
+            Cuerpo3DNivan.esculpir(m.desplaz, trazo.pincel, trazo.cantidad, m.alturaModelo);
+            const pos = m.posiciones, base = m.baseCuerpo, d = m.desplaz, idx = trazo.pincel.idx;
             for (let k = 0; k < idx.length; k++) {
                 const j = idx[k] * 3;
                 pos[j] = base[j] + d[j]; pos[j + 1] = base[j + 1] + d[j + 1]; pos[j + 2] = base[j + 2] + d[j + 2];
@@ -1151,27 +1284,17 @@ async function iniciarCuerpo3D() {
             pieza.geometria.computeBoundingSphere();
         }
 
-        // La piel no salta a donde está el dedo: lo va alcanzando con un poco de inercia (la carne "respira" detrás del dedo).
-        function actualizarTrazo() {
-            if (!trazo) return;
-            trazo.pendiente = false;
-            const falta = trazo.cantidad - trazo.suave;
-            trazo.suave = Math.abs(falta) < 1e-4 ? trazo.cantidad : trazo.suave + falta * 0.3;
-            aplicarTrazo(trazo, trazo.suave);
-            if (trazo.suave !== trazo.cantidad) { trazo.pendiente = true; requestAnimationFrame(actualizarTrazo); }
-        }
-
         function terminarTrazo(cancelar) {
             if (!trazo) return;
             const t = trazo;
             trazo = null;
             controles.enabled = true;
+            if (window.ropaNivan && (window.ropaNivan.remera || window.ropaNivan.pantalon)) quitarMalla();
             if (cancelar || !t.seMovio) {
                 // Sin arrastre real (o con un segundo dedo): se vuelve a como estaba.
                 t.modelo.desplaz.set(herr.historial.pop().desplaz);
                 redibujar();
             } else {
-                if (t.suave !== t.cantidad) aplicarTrazo(t, t.cantidad);   // al soltar, la forma queda justo donde llegó el dedo
                 guardarForma();
             }
             pintarHerramientas();
@@ -1189,33 +1312,22 @@ async function iniciarCuerpo3D() {
             const m = modeloActual;
             const cuerpo = m.piezas[0];
             const tocados = rayo.intersectObject(cuerpo.malla, false);
-            if (!tocados.length) return;                       // fuera del cuerpo: giran los controles
+            if (!tocados.length) { quitarMalla(); pintarHerramientas(); return; }   // fuera del cuerpo: giran los controles
 
-            const hit = tocados[0], cara = hit.face, nor = cuerpo.normales;
-            const n = new THREE.Vector3(
-                nor[cara.a * 3] + nor[cara.b * 3] + nor[cara.c * 3],
-                nor[cara.a * 3 + 1] + nor[cara.b * 3 + 1] + nor[cara.c * 3 + 1],
-                nor[cara.a * 3 + 2] + nor[cara.b * 3 + 2] + nor[cara.c * 3 + 2]
-            ).normalize();
-            const p = hit.point;
-            const centros = [{ p: [p.x, p.y, p.z], n: [n.x, n.y, n.z] }];
-            if (herr.simetria) centros.push({ p: [-p.x, p.y, p.z], n: [-n.x, n.y, n.z] });
-
-            const radio = m.alturaModelo * RADIOS_PINCEL[herr.radio].f;
-            const pincel = Cuerpo3DNivan.calcularPincel(m.posiciones, nor, cuerpo.cantidad, centros, radio, m.desplaz);
+            const hit = tocados[0];
+            const zona = Cuerpo3DNivan.zonaEn(m.ctx, m.posiciones, hit.face.a);
+            if (!zona) return;                                 // cabeza, manos y pies: se gira
+            const lado = herr.simetria ? 0 : (hit.point.x > 0 ? 1 : -1);
+            const pincel = Cuerpo3DNivan.calcularZona(m.ctx, m.posiciones, zona, lado, m.desplaz);
             if (!pincel.idx.length) return;
-
-            // Cuánto se ve la normal en pantalla: sirve para que la superficie siga al dedo.
-            const a = p.clone().project(camara), b = p.clone().addScaledVector(n, 0.5).project(camara);
-            const dx = (b.x - a.x) * rect.width / 2, dy = -(b.y - a.y) * rect.height / 2;
-            const largoPx = Math.hypot(dx, dy);
-            const unidadesPorPx = 2 * camara.position.distanceTo(p) * Math.tan(THREE.MathUtils.degToRad(camara.fov / 2)) / rect.height;
-            const frac = largoPx / (0.5 / unidadesPorPx);       // 0 = la normal apunta a la cámara, 1 = de costado
+            mostrarMalla(m, pincel);
+            herr.parte = zona;
+            const corrido = e.clientX - (rect.left + rect.width / 2);
 
             empujarHistorial(m);
             controles.enabled = false;
-            trazo = { id: e.pointerId, modelo: m, pincel: pincel, x0: e.clientX, y0: e.clientY, cantidad: 0, suave: 0, pendiente: false, seMovio: false,
-                      dirX: dx / (largoPx || 1), dirY: dy / (largoPx || 1), frac: frac, unidadesPorPx: unidadesPorPx };
+            trazo = { id: e.pointerId, modelo: m, pincel: pincel, x0: e.clientX, y0: e.clientY, cantidad: 0, pendiente: false, seMovio: false,
+                      afuera: Math.abs(corrido) < 12 ? 1 : Math.sign(corrido) };
             e.stopPropagation();
             e.preventDefault();
             pintarHerramientas();
@@ -1226,13 +1338,8 @@ async function iniciarCuerpo3D() {
             const mx = e.clientX - trazo.x0, my = e.clientY - trazo.y0;
             if (!trazo.seMovio && Math.hypot(mx, my) < 3) return;
             trazo.seMovio = true;
-            if (trazo.frac > 0.35) {
-                // La normal se ve de costado: se sigue su dirección en pantalla (la piel acompaña al dedo).
-                trazo.cantidad = (mx * trazo.dirX + my * trazo.dirY) * trazo.unidadesPorPx / trazo.frac;
-            } else {
-                // La normal apunta a la cámara: arrastrar hacia arriba agranda, hacia abajo achica.
-                trazo.cantidad = -my * trazo.unidadesPorPx;
-            }
+            // Arriba o hacia afuera del cuerpo agranda; abajo o hacia adentro achica (máximo por arrastre: +45 % / -30 %).
+            trazo.cantidad = Math.max(-0.3, Math.min(0.45, (mx * trazo.afuera - my) / 260));
             if (!trazo.pendiente) { trazo.pendiente = true; requestAnimationFrame(actualizarTrazo); }
             e.preventDefault();
         }, { passive: false });
@@ -1241,6 +1348,78 @@ async function iniciarCuerpo3D() {
 
         cuerpo3DEstado = { redibujar: redibujar };
         redibujar();
+
+        // ================== ARMARIO: remera y pantalón con movimiento ==================
+        // La prenda usa los mismos puntos que el cuerpo, así se ajusta sola a la forma que esculpiste.
+        const tela = { uGiro: { value: 0 }, uVuelo: { value: 0 } };
+        let giro = 0, velGiro = 0, anguloAntes = null, relojAntes = performance.now();
+        const lim = function(v) { return Math.max(0, Math.min(1, v)); };
+
+        function crearPrenda(m, tipo) {
+            const cuerpo = m.piezas[0], ctx = m.ctx, n = cuerpo.cantidad, pos = m.posiciones;
+            const corte = new Float32Array(n), suelto = new Float32Array(n);
+            const k = ctx.k, jx = ctx.perfil.hombroX / k;
+            let max = jx + 0.1;
+            for (let i = 0; i < n; i++) if (ctx.pesoTorso[i] < 0.5) max = Math.max(max, Math.abs(pos[i * 3]) / k);
+            for (let i = 0; i < n; i++) {
+                const ax = Math.abs(pos[i * 3]) / k, y = ctx.yc[i], t = (ax - jx) / (max - jx);
+                if (tipo === "remera") {
+                    const cuello = (Math.hypot(ax / 0.15, (y - 0.66) / 0.12) - 1) * 0.12;
+                    corte[i] = Math.min(y + 0.4, 0.3 - t, cuello, 0.7 - y);
+                    suelto[i] = Math.max(lim((0.2 - y) / 0.6), lim(t / 0.3) * 0.7);
+                } else {
+                    corte[i] = ctx.pesoTorso[i] < 0.5 ? -1 : Math.min(-0.3 - y, y + 2.5);
+                    suelto[i] = lim((-0.7 - y) / 1.7);
+                }
+            }
+            const geo = new THREE.BufferGeometry();
+            ["position", "normal", "aBrazo"].forEach(function(a) { geo.setAttribute(a, cuerpo.geometria.attributes[a]); });
+            geo.setAttribute("aCorte", new THREE.BufferAttribute(corte, 1));
+            geo.setAttribute("aSuelto", new THREE.BufferAttribute(suelto, 1));
+            geo.setIndex(new THREE.BufferAttribute(cuerpo.indice, 1));
+            const holgura = tipo === "remera" ? "(0.075 + aSuelto * 0.09)" : "(0.055 + aSuelto * 0.11)";
+            const mat = new THREE.MeshStandardMaterial({ color: tipo === "remera" ? 0x1c1c22 : 0x26273c, roughness: 0.85, side: THREE.DoubleSide });
+            mat.onBeforeCompile = function(sh) {
+                Object.assign(sh.uniforms, m.respira, tela);
+                const cab = "uniform float uT,uPies,uResp,uAmp,uYBusto,uYCintura,uYCadera,uYHombro,uZc,uGiro,uVuelo;\nattribute float aBrazo,aCorte,aSuelto;\nvarying float vCorte;\n";
+                sh.vertexShader = cab + sh.vertexShader.replace("#include <begin_vertex>", CODIGO_RESPIRACION +
+                    "\nvCorte = aCorte;\nfloat onda = 1.0 + 0.6 * sin(position.y * 5.0 + atan(position.x, position.z) * 4.0 + uT * 9.0);\n" +
+                    "transformed += normal * (" + holgura + " + aSuelto * uVuelo * onda);\n" +
+                    "float g = uGiro * aSuelto;\ntransformed.xz = mat2(cos(g), sin(g), -sin(g), cos(g)) * transformed.xz;");
+                // Borde recortado parejo, con ribete plateado como los marcos de Nivan.
+                sh.fragmentShader = "varying float vCorte;\n" + sh.fragmentShader.replace("#include <color_fragment>",
+                    "#include <color_fragment>\nif (vCorte < 0.0) discard;\nif (vCorte < 0.035) diffuseColor.rgb = vec3(0.48, 0.46, 0.42);");
+            };
+            mat.customProgramCacheKey = function() { return "prenda-nivan-" + tipo; };
+            const malla = new THREE.Mesh(geo, mat);
+            malla.frustumCulled = false;
+            cuerpo.malla.add(malla);
+            return malla;
+        }
+
+        // Física: al girar rápido la tela se queda atrás y vuela; al frenar rebota hasta quedar quieta.
+        function moverRopa() {
+            const ahora = performance.now(), dt = Math.min(0.05, (ahora - relojAntes) / 1000) || 0.016;
+            relojAntes = ahora;
+            const angulo = controles.getAzimuthalAngle();
+            let d = anguloAntes === null ? 0 : angulo - anguloAntes;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            anguloAntes = angulo;
+            velGiro += (-55 * giro - 5 * velGiro) * dt + d * 2.2;
+            giro = Math.max(-0.3, Math.min(0.3, giro + velGiro * dt));
+            tela.uGiro.value = reducirMovimiento ? 0 : giro;
+            tela.uVuelo.value = reducirMovimiento ? 0 : Math.min(0.16, Math.abs(giro) * 0.6 + Math.abs(velGiro) * 0.03);
+
+            const m = modeloActual;
+            if (!m || !m.respira) return;
+            m.respira.uT.value = ahora / 1000;
+            const puesta = window.ropaNivan || {};
+            m.ropa = m.ropa || {};
+            ["remera", "pantalon"].forEach(function(tipo) {
+                if (puesta[tipo] && !m.ropa[tipo]) m.ropa[tipo] = crearPrenda(m, tipo);
+                if (m.ropa[tipo]) m.ropa[tipo].visible = !!puesta[tipo] && !trazo;   // se oculta mientras esculpís
+            });
+        }
 
         function animar() {
 
@@ -1252,6 +1431,17 @@ async function iniciarCuerpo3D() {
             requestAnimationFrame(animar);
 
             controles.update();
+            moverRopa();
+
+            // Respiración: sube y baja suave; se frena mientras se esculpe con el dedo.
+            if (modeloActual && modeloActual.respira) {
+                const r = modeloActual.respira;
+                const fase = (performance.now() / 1000 % SEGUNDOS_RESPIRACION) / SEGUNDOS_RESPIRACION;
+                const onda = 0.5 - 0.5 * Math.cos(fase * Math.PI * 2);
+                r.uResp.value = onda * onda * (3 - 2 * onda);
+                const objetivo = (reducirMovimiento || trazo) ? 0 : 1;
+                r.uAmp.value += (objetivo - r.uAmp.value) * 0.08;
+            }
 
             renderer.render(
                 escena,
@@ -1381,7 +1571,7 @@ function hayModalAbiertoSwipeNivan() {
 function empiezaEnScrollHorizontalPropioNivan(el) {
     // El modelo 3D (girarlo con el dedo), los deslizadores de Musculatura / Grasa y el panel de medidas
     // usan el gesto horizontal para lo suyo: ahí nunca se cambia de pestaña.
-    if (el && el.closest && el.closest('#visor3D, .medidasEscena, .controlesCuerpo, input[type="range"]')) return true;
+    if (el && el.closest && el.closest('#visor3D, .visorHerramientas, .medidasEscena, .controlesCuerpo, .controlesMedidas, .barraMedidas, input[type="range"]')) return true;
 
     let nodo = el;
     let saltos = 0;
@@ -1404,16 +1594,36 @@ function empiezaEnScrollHorizontalPropioNivan(el) {
 let inicioXSwipeTabsNivan = 0;
 let inicioYSwipeTabsNivan = 0;
 let empiezaEnScrollPropioSwipeTabsNivan = false;
+// Si en algún momento del gesto hubo más de un dedo (zoom o giro del modelo 3D), ese gesto nunca cambia de pestaña.
+let gestoConVariosDedosSwipeTabsNivan = false;
 
 document.addEventListener('touchstart', function(e) {
-    if (!e.touches || e.touches.length !== 1) return;
+    if (!e.touches) return;
 
+    if (e.touches.length !== 1) {
+        gestoConVariosDedosSwipeTabsNivan = true;
+        return;
+    }
+
+    gestoConVariosDedosSwipeTabsNivan = false;
     inicioXSwipeTabsNivan = e.touches[0].clientX;
     inicioYSwipeTabsNivan = e.touches[0].clientY;
     empiezaEnScrollPropioSwipeTabsNivan = empiezaEnScrollHorizontalPropioNivan(e.target);
 }, { passive: true });
 
+document.addEventListener('touchcancel', function() {
+    gestoConVariosDedosSwipeTabsNivan = false;
+    empiezaEnScrollPropioSwipeTabsNivan = true;
+}, { passive: true });
+
 document.addEventListener('touchend', function(e) {
+    // Todavía queda un dedo apoyado: el gesto no terminó.
+    if (e.touches && e.touches.length > 0) return;
+
+    if (gestoConVariosDedosSwipeTabsNivan) {
+        gestoConVariosDedosSwipeTabsNivan = false;
+        return;
+    }
     if (empiezaEnScrollPropioSwipeTabsNivan) return;
     if (!e.changedTouches || e.changedTouches.length !== 1) return;
 

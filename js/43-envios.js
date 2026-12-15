@@ -109,16 +109,18 @@
         const c = cfgPais(), pais = paisActual();
         const r = calcularEnvioCompra(sel.value);
         caja.style.display = "";
+        const vendedores = gruposDelCarrito().length;
+        const aviso = vendedores > 1 ? `<br>📦 <b>Estás comprando a ${vendedores} vendedores: se paga un envío por cada uno</b>, porque cada vendedor manda su propio paquete (salvo los que lleguen al envío gratis).` : "";
         if (!r || !r.pedidos.length) {
-            escribirResumen(caja, `<small>🚚 Envío${esAR() ? "" : " por <b>Correo Uruguayo</b>"} <b>gratis desde ${plata(c.gratisDesde, pais)}</b> en productos.</small>`);
+            escribirResumen(caja, `<small>🚚 Envío${esAR() ? "" : " por <b>Correo Uruguayo</b>"} <b>gratis desde ${plata(c.gratisDesde, pais)}</b> en productos de cada vendedor.${aviso}</small>`);
             return;
         }
-        const varios = r.pedidos.length > 1;
+        const varios = vendedores > 1;
         let linea;
         if (r.envio === 0) linea = `🚚 Envío: <b>gratis</b>`;
-        else linea = `🚚 Envío ${r.tipo === "domicilio" ? "a domicilio" : "a sucursal"}${esAR() ? "" : " por Correo Uruguayo"}: <b>${plata(r.envio, pais)}</b>${varios ? ` (cada vendedor despacha por separado)` : ""}`;
+        else linea = `🚚 Envío ${r.tipo === "domicilio" ? "a domicilio" : "a sucursal"}${esAR() ? "" : " por Correo Uruguayo"}: <b>${plata(r.envio, pais)}</b>${varios ? ` (suma de los envíos)` : ""}`;
         const falta = !varios && r.pedidos[0].falta > 0 ? `<br><small>Te faltan ${plata(r.pedidos[0].falta, pais)} en productos de la misma tienda para el envío gratis.</small>` : "";
-        escribirResumen(caja, `<small>${linea}${falta}<br>💰 Total a pagar: <b>${plata(r.total, pais)}</b></small>`);
+        escribirResumen(caja, `<small>${linea}${falta}${aviso}<br>💰 Total a pagar: <b>${plata(r.total, pais)}</b></small>`);
     }
 
     // ---- Lo que se muestra en los pedidos ----
