@@ -1339,7 +1339,7 @@ async function iniciarCuerpo3D() {
             if (!trazo.seMovio && Math.hypot(mx, my) < 3) return;
             trazo.seMovio = true;
             // Arriba o hacia afuera del cuerpo agranda; abajo o hacia adentro achica (máximo por arrastre: +45 % / -30 %).
-            trazo.cantidad = Math.max(-0.3, Math.min(0.45, (mx * trazo.afuera - my) / 260));
+            trazo.cantidad = Math.max(-0.3, Math.min(0.3, (mx * trazo.afuera - my) / 260));
             if (!trazo.pendiente) { trazo.pendiente = true; requestAnimationFrame(actualizarTrazo); }
             e.preventDefault();
         }, { passive: false });

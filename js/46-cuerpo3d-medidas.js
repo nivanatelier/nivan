@@ -306,21 +306,21 @@ var Cuerpo3DNivan = (function () {
     function pesoZona(ctx, pos, i, zona, maxBrazo) {
         var k = ctx.k, x = pos[i * 3], ax = Math.abs(x) / k, z = pos[i * 3 + 2], yc = ctx.yc[i];
         var wt = ctx.pesoTorso[i], jx = ctx.perfil.hombroX / k;
-        if (zona === 'hombros') return ss((1 - Math.hypot(ax - jx, yc - 0.42) / 0.34) * 1.7);
+        if (zona === 'hombros') return ss(1 - Math.hypot(ax - jx, yc - 0.34) / 0.56);
         if (zona === 'brazos' || zona === 'antebrazos') {
             var t = (ax - jx) / (maxBrazo - jx);
             return (1 - wt) * (zona === 'brazos' ? banda(t, 0.1, 0.43, 0.14) : banda(t, 0.49, 0.77, 0.12));
         }
         var dz = (z - leerTabla(ctx.tTorso, yc, 'a')) / k;
         var frente = ss(dz / 0.14 + 0.3), atras = ss(-dz / 0.14 + 0.3);
-        if (zona === 'pecho') return wt * banda(yc, 0.02, 0.33, 0.18) * frente * banda(ax, -1, 0.36, 0.14);
+        if (zona === 'pecho') return wt * frente * ss((1 - Math.hypot((ax - 0.15) / 0.36, (yc - 0.14) / 0.44)) * 1.4);
         if (zona === 'espalda') return wt * banda(yc, 0.0, 0.5, 0.2) * atras * banda(ax, -1, 0.38, 0.14);
-        if (zona === 'cintura') return wt * banda(yc, -0.36, 0.02, 0.24);
+        if (zona === 'cintura') return wt * ss(1 - Math.abs(yc + 0.17) / 0.52);
         if (zona === 'panza') return wt * banda(yc, -0.54, -0.14, 0.22) * frente * banda(ax, -1, 0.22, 0.16);
-        if (zona === 'cadera') return wt * banda(yc, -0.84, -0.42, 0.24);
+        if (zona === 'cadera') return wt * ss(1 - Math.abs(yc + 0.64) / 0.56);
         if (zona === 'gluteos') return wt * banda(yc, -0.88, -0.48, 0.24) * atras;
-        if (zona === 'muslos') return wt * banda(yc, -1.55, -0.95, 0.3);
-        if (zona === 'pantorrillas') return wt * banda(yc, -2.35, -1.88, 0.3);
+        if (zona === 'muslos') return wt * ss((yc + 1.85) / 0.75) * ss((-0.5 - yc) / 0.6);
+        if (zona === 'pantorrillas') return wt * ss((yc + 2.65) / 0.55) * ss((-1.6 - yc) / 0.5);
         return 0;
     }
 
@@ -332,7 +332,7 @@ var Cuerpo3DNivan = (function () {
 
     // Qué parte se tocó (i = un punto del triángulo tocado). Cabeza, manos y pies no cambian.
     function zonaEn(ctx, pos, i) {
-        var max = maximoBrazo(ctx, pos), mejor = null, valor = 0.3;
+        var max = maximoBrazo(ctx, pos), mejor = null, valor = 0.2;
         var prioridad = { panza: 1.15, gluteos: 1.15, pecho: 1.1, hombros: 1.05 };
         Object.keys(ZONAS).forEach(function (z) {
             var v = pesoZona(ctx, pos, i, z, max) * (prioridad[z] || 1);
@@ -358,7 +358,7 @@ var Cuerpo3DNivan = (function () {
                 var t = ctx.tPierna[x > 0 ? 0 : 1];
                 dx = x - s * 0.85 * leerTabla(t, yc, 'a'); dz = z - leerTabla(t, yc, 'b');
             } else if (zona === 'hombros') {
-                dx = (x - s * ctx.perfil.hombroX) * 0.8; dy = (y - ctx.perfil.y.hombro + 0.1 * k) * 0.8; dz = (z - leerTabla(ctx.tTorso, yc, 'a')) * 0.8;
+                dx = (x - s * ctx.perfil.hombroX) * 0.35; dy = (y - ctx.perfil.y.hombro + 0.1 * k) * 0.25; dz = (z - leerTabla(ctx.tTorso, yc, 'a')) * 0.45;
             } else {
                 dz = z - leerTabla(ctx.tTorso, yc, 'a');
                 dx = x * (zona === 'pecho' || zona === 'gluteos' ? 0.35 : (zona === 'panza' || zona === 'espalda' ? 0.2 : 1));
