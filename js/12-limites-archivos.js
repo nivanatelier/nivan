@@ -741,6 +741,27 @@ async function iniciarCuerpo3D() {
         controles.enablePan = false;
         controles.minDistance = 0.5;
         controles.maxDistance = 40;
+        // El giro de izquierda a derecha ya NO mueve la cámara: gira el MODELO (ver "giro" más abajo). Así la ropa siente el movimiento
+        // y se mueve con física. La cámara solo conserva el zoom y la inclinación de arriba hacia abajo.
+        controles.minAzimuthAngle = 0;
+        controles.maxAzimuthAngle = 0;
+
+        // ================== GIRO DEL MODELO (mesa giratoria) ==================
+        // Arrastrar fuera del cuerpo (o en modo Girar) gira el modelo; al soltar sigue girando por inercia y se frena de a poco.
+        // "yaw" = lo que pide la persona; "mostrado" lo alcanza con suavidad, para que el movimiento a saltitos del dedo no haga temblar la tela.
+        const giro = { yaw: 0, mostrado: 0, vel: 0, arrastrando: false, id: null, ultimoX: 0, ultimoT: 0, punteros: new Set() };
+        const RAD_POR_PIXEL = 0.011;
+        const VEL_GIRO_MAXIMA = 14;   // rad/s
+
+        // ================== ARMARIO ==================
+        // Qué prendas tiene puestas el cuerpo (se recuerda en el dispositivo). Las prendas están definidas en Cuerpo3DNivan.Ropa.PRENDAS.
+        const armario = { puestas: { remera: true, pantalon: true } };
+        try {
+            const guardado = JSON.parse(localStorage.getItem("nivanArmario3D") || "null");
+            if (guardado && typeof guardado === "object") {
+                Object.keys(armario.puestas).forEach(function(id) { if (typeof guardado[id] === "boolean") armario.puestas[id] = guardado[id]; });
+            }
+        } catch (e) {}
 
         // Cargar los modelos: hay uno por género (mujer y hombre).
         // Se baja primero el del género elegido; el otro recién cuando la persona lo elige.
@@ -918,8 +939,20 @@ async function iniciarCuerpo3D() {
 
             escena.add(grupo);
 
-            return {
+            // Forma esculpida: cuánto se corrió cada punto del cuerpo (se guarda en el dispositivo, por género).
+            const desplaz = new Float32Array(cuerpoPieza.cantidad * 3);
+            try {
+                const guardada = JSON.parse(localStorage.getItem("nivanFormaCuerpo3D") || "{}");
+                Cuerpo3DNivan.leerForma(guardada[genero], desplaz, cuerpoPieza.cantidad);
+            } catch (e) {}
+
+            const modelo = {
                 genero: genero,
+                desplaz: desplaz,
+                baseCuerpo: new Float32Array(cuerpoPieza.cantidad * 3),
+                reposo: new Float32Array(total * 3),                        // el cuerpo "quieto" (sin respirar); de acá parte cada cuadro
+                respiracion: Cuerpo3DNivan.Respiracion.preparar(ctx),
+                ropa: {},
                 ctx: ctx,
                 grupo: grupo,
                 piezas: piezas,
@@ -928,6 +961,54 @@ async function iniciarCuerpo3D() {
                 centroBase: (ctx.yTope + ctx.yPies) / 2,
                 anchoBrazos: maxX * 2
             };
+            // Quien prefiere menos movimiento en su celular ve una respiración más suave.
+            try { if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) modelo.respiracion.amp = 0.35; } catch (e) {}
+            modelo.ropa = construirRopa(modelo);
+            return modelo;
+        }
+
+        // Arma las prendas del armario (remera y pantalón) a partir de la malla de este cuerpo. Si una falla, el visor sigue andando sin ella.
+        function construirRopa(modelo) {
+            const ropa = {};
+            const cuerpo = modelo.piezas[0];
+            const datos = { indice: cuerpo.indice, ids: cuerpo.grupos.ids, cantidadGrupos: cuerpo.grupos.cantidad, cantidad: cuerpo.cantidad };
+            Object.keys(Cuerpo3DNivan.Ropa.PRENDAS).forEach(function(id) {
+                try {
+                    const prenda = Cuerpo3DNivan.Ropa.construir(id, modelo.ctx, datos);
+                    if (!prenda) return;
+                    const geometria = new THREE.BufferGeometry();
+                    geometria.setAttribute("position", new THREE.BufferAttribute(prenda.pos, 3));
+                    geometria.setAttribute("normal", new THREE.BufferAttribute(prenda.nor, 3));
+                    geometria.setIndex(new THREE.BufferAttribute(prenda.tri, 1));
+                    const material = new THREE.MeshStandardMaterial({ color: Cuerpo3DNivan.Ropa.PRENDAS[id].color, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+                    const malla = new THREE.Mesh(geometria, material);
+                    malla.frustumCulled = false;   // la tela se mueve: no dejamos que la cámara la descarte
+                    malla.visible = false;
+                    escena.add(malla);             // la tela se simula en coordenadas del mundo, por eso no va dentro del grupo que gira
+                    ropa[id] = { prenda: prenda, malla: malla };
+                } catch (errorRopa) {
+                    console.error("❌ ERROR ARMANDO LA PRENDA " + id + ":", errorRopa);
+                }
+            });
+            return ropa;
+        }
+
+        // Muestra solo las prendas puestas del modelo que se ve; al ponerse una, arranca quieta sobre el cuerpo.
+        function pintarRopa() {
+            Object.keys(modelos).forEach(function(g) {
+                const m = modelos[g];
+                Object.keys(m.ropa).forEach(function(id) {
+                    const it = m.ropa[id];
+                    const visible = m === modeloActual && !!armario.puestas[id];
+                    if (visible && !it.malla.visible) it.prenda.reiniciar = true;
+                    it.malla.visible = visible;
+                });
+            });
+        }
+
+        // Cuando cambia la forma del cuerpo (deslizadores, esculpido) la tela vuelve a apoyarse quieta, sin tirón.
+        function reiniciarRopa(modelo) {
+            Object.keys(modelo.ropa).forEach(function(id) { modelo.ropa[id].prenda.reiniciar = true; });
         }
 
         function pedirModelo(genero) {
@@ -1008,15 +1089,30 @@ async function iniciarCuerpo3D() {
                 piso.scale.setScalar(modelo.ctx.k);
                 piso.position.y = modelo.ctx.yPies - 0.005;
                 escalaAnterior = null;          // se encuadra la cámara de nuevo para este cuerpo
+                modelo.grupo.rotation.y = giro.mostrado;
+                pintarRopa();
             }
 
             const ctx = modelo.ctx;
-            const escala = Cuerpo3DNivan.aplicar(ctx, medidas, modelo.posiciones);
+            // Las medidas (busto, cintura, cadera, altura) son solo de referencia: NO deforman el modelo.
+            // Lo único que se aplica son los deslizadores de Musculatura y Grasa, y encima la forma esculpida con el dedo.
+            const formaBase = { genero: medidas.genero, musculatura: medidas.musculatura, grasa: medidas.grasa };
+            const escala = Cuerpo3DNivan.aplicar(ctx, formaBase, modelo.posiciones);
+
+            const nCuerpo = modelo.piezas[0].cantidad * 3;
+            modelo.baseCuerpo.set(modelo.posiciones.subarray(0, nCuerpo));
+            for (let i = 0; i < nCuerpo; i++) modelo.posiciones[i] += modelo.desplaz[i];
 
             modelo.piezas.forEach(function(pieza) {
                 pieza.geometria.attributes.position.needsUpdate = true;
                 calcularNormales(pieza);
             });
+            modelo.piezas[0].geometria.computeBoundingSphere();
+
+            // Esta es la forma "quieta" del cuerpo: cada cuadro la respiración se calcula a partir de ella, y la ropa se apoya de nuevo.
+            modelo.reposo.set(modelo.posiciones);
+            modelo.respiracion.sucio = true;
+            reiniciarRopa(modelo);
 
             // Si cambió la altura, la cámara acompaña: el cuerpo se ve del mismo tamaño
             // en pantalla salvo por la diferencia, y se conserva el zoom/giro de la persona.
@@ -1047,8 +1143,316 @@ async function iniciarCuerpo3D() {
             escalaAnterior = escala;
         }
 
+
+        // ================== ESCULPIR: tocar una parte del cuerpo y arrastrar ==================
+        // Tocar el cuerpo y arrastrar hacia afuera agranda esa parte; hacia adentro la achica. Tocar fuera del cuerpo gira el modelo.
+        const RADIOS_PINCEL = [{ nombre: "Chico", f: 0.055 }, { nombre: "Mediano", f: 0.09 }, { nombre: "Grande", f: 0.145 }];
+        const herr = { esculpir: true, simetria: true, radio: 1, historial: [] };
+        const rayo = new THREE.Raycaster();
+        let trazo = null;
+
+        const barra = document.createElement("div");
+        barra.className = "visorHerramientas";
+        barra.innerHTML =
+            '<button type="button" data-herr="modo"></button>' +
+            '<button type="button" data-herr="pincel"></button>' +
+            '<button type="button" data-herr="simetria"></button>' +
+            '<button type="button" data-herr="deshacer">↩ Deshacer</button>' +
+            '<button type="button" data-herr="reiniciar">⟲ Reiniciar</button>';
+        visor.appendChild(barra);
+        const ayuda = document.createElement("div");
+        ayuda.className = "visorAyuda";
+        visor.appendChild(ayuda);
+
+        function pintarHerramientas() {
+            barra.querySelector('[data-herr="modo"]').textContent = herr.esculpir ? "✏️ Esculpir" : "🔄 Girar";
+            barra.querySelector('[data-herr="pincel"]').textContent = "◉ Pincel: " + RADIOS_PINCEL[herr.radio].nombre;
+            barra.querySelector('[data-herr="simetria"]').textContent = "⇄ Simetría " + (herr.simetria ? "sí" : "no");
+            barra.querySelector('[data-herr="deshacer"]').disabled = herr.historial.length === 0;
+            ayuda.textContent = herr.esculpir
+                ? "Tocá una parte del cuerpo y arrastrá hacia afuera para agrandarla o hacia adentro para achicarla. Tocá afuera del cuerpo para girar."
+                : "Modo girar: arrastrá para dar la vuelta al modelo. Tocá ✏️ para volver a esculpir.";
+        }
+
+        function guardarForma() {
+            try {
+                const todo = JSON.parse(localStorage.getItem("nivanFormaCuerpo3D") || "{}");
+                Object.keys(modelos).forEach(function(g) {
+                    todo[g] = Cuerpo3DNivan.serializarForma(modelos[g].desplaz, modelos[g].piezas[0].cantidad);
+                });
+                localStorage.setItem("nivanFormaCuerpo3D", JSON.stringify(todo));
+            } catch (e) {}
+        }
+
+        function empujarHistorial(modelo) {
+            herr.historial.push({ genero: modelo.genero, desplaz: modelo.desplaz.slice() });
+            if (herr.historial.length > 20) herr.historial.shift();
+        }
+
+        barra.addEventListener("click", function(e) {
+            const boton = e.target.closest("button");
+            if (!boton || !modeloActual) return;
+            const que = boton.getAttribute("data-herr");
+            if (que === "modo") herr.esculpir = !herr.esculpir;
+            else if (que === "pincel") herr.radio = (herr.radio + 1) % RADIOS_PINCEL.length;
+            else if (que === "simetria") herr.simetria = !herr.simetria;
+            else if (que === "deshacer") {
+                const ultimo = herr.historial.pop();
+                if (ultimo && modelos[ultimo.genero]) {
+                    modelos[ultimo.genero].desplaz.set(ultimo.desplaz);
+                    redibujar();
+                    guardarForma();
+                }
+            } else if (que === "reiniciar") {
+                if (modeloActual.desplaz.some(function(v) { return v !== 0; })) {
+                    empujarHistorial(modeloActual);
+                    modeloActual.desplaz.fill(0);
+                    redibujar();
+                    guardarForma();
+                }
+            }
+            pintarHerramientas();
+        });
+        pintarHerramientas();
+
+        // Pone la forma del trazo con "valor" de arrastre y actualiza la malla en pantalla.
+        function aplicarTrazo(t, valor) {
+            const m = t.modelo;
+            Cuerpo3DNivan.esculpir(m.desplaz, t.pincel, valor, m.alturaModelo);
+            const pos = m.posiciones, base = m.baseCuerpo, d = m.desplaz, idx = t.pincel.idx;
+            const reposo = m.reposo;
+            for (let k = 0; k < idx.length; k++) {
+                const j = idx[k] * 3;
+                pos[j] = base[j] + d[j]; pos[j + 1] = base[j + 1] + d[j + 1]; pos[j + 2] = base[j + 2] + d[j + 2];
+                reposo[j] = pos[j]; reposo[j + 1] = pos[j + 1]; reposo[j + 2] = pos[j + 2];   // la respiración sigue partiendo de la forma nueva
+            }
+            const pieza = m.piezas[0];
+            pieza.geometria.attributes.position.needsUpdate = true;
+            calcularNormales(pieza);
+            pieza.geometria.computeBoundingSphere();
+        }
+
+        // La piel no salta a donde está el dedo: lo va alcanzando con un poco de inercia (la carne "respira" detrás del dedo).
+        function actualizarTrazo() {
+            if (!trazo) return;
+            trazo.pendiente = false;
+            const falta = trazo.cantidad - trazo.suave;
+            trazo.suave = Math.abs(falta) < 1e-4 ? trazo.cantidad : trazo.suave + falta * 0.3;
+            aplicarTrazo(trazo, trazo.suave);
+            if (trazo.suave !== trazo.cantidad) { trazo.pendiente = true; requestAnimationFrame(actualizarTrazo); }
+        }
+
+        function terminarTrazo(cancelar) {
+            if (!trazo) return;
+            const t = trazo;
+            trazo = null;
+            controles.enabled = true;
+            if (cancelar || !t.seMovio) {
+                // Sin arrastre real (o con un segundo dedo): se vuelve a como estaba.
+                t.modelo.desplaz.set(herr.historial.pop().desplaz);
+                redibujar();
+            } else {
+                if (t.suave !== t.cantidad) aplicarTrazo(t, t.cantidad);   // al soltar, la forma queda justo donde llegó el dedo
+                t.modelo.respiracion.sucio = true;   // la forma cambió: se recalcula qué zona respira cuánto
+                guardarForma();
+            }
+            pintarHerramientas();
+        }
+
+        // Capturamos el toque en el visor ANTES que los controles de giro: si cae sobre el cuerpo, esculpe; si no, gira.
+        visor.addEventListener("pointerdown", function(e) {
+            if (e.target.closest && e.target.closest(".visorHerramientas, .visorArmario")) return;
+            if (trazo && e.pointerId !== trazo.id) { terminarTrazo(true); return; }   // segundo dedo: se cancela el trazo (zoom / giro)
+            if (!herr.esculpir || !modeloActual || !e.isPrimary) return;
+            if (e.pointerType === "mouse" && e.button !== 0) return;
+
+            const rect = renderer.domElement.getBoundingClientRect();
+            rayo.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camara);
+            const m = modeloActual;
+            m.grupo.updateMatrixWorld(true);                   // el modelo puede estar girado: el rayo se prueba contra su posición actual
+            const cuerpo = m.piezas[0];
+            const tocados = rayo.intersectObject(cuerpo.malla, false);
+            if (!tocados.length) return;                       // fuera del cuerpo: giran los controles
+
+            const hit = tocados[0], cara = hit.face, nor = cuerpo.normales;
+            const n = new THREE.Vector3(
+                nor[cara.a * 3] + nor[cara.b * 3] + nor[cara.c * 3],
+                nor[cara.a * 3 + 1] + nor[cara.b * 3 + 1] + nor[cara.c * 3 + 1],
+                nor[cara.a * 3 + 2] + nor[cara.b * 3 + 2] + nor[cara.c * 3 + 2]
+            ).normalize();
+            const p = hit.point;                                // punto tocado en el mundo (para la pantalla)
+            const pL = m.grupo.worldToLocal(p.clone());         // el mismo punto en el cuerpo (la normal ya está en el cuerpo): así el esculpido y la simetría andan con el modelo girado
+            const centros = [{ p: [pL.x, pL.y, pL.z], n: [n.x, n.y, n.z] }];
+            if (herr.simetria) centros.push({ p: [-pL.x, pL.y, pL.z], n: [-n.x, n.y, n.z] });
+
+            const radio = m.alturaModelo * RADIOS_PINCEL[herr.radio].f;
+            const pincel = Cuerpo3DNivan.calcularPincel(m.posiciones, nor, cuerpo.cantidad, centros, radio, m.desplaz);
+            if (!pincel.idx.length) return;
+
+            // Cuánto se ve la normal en pantalla: sirve para que la superficie siga al dedo.
+            const nMundo = n.clone().applyQuaternion(m.grupo.quaternion);
+            const a = p.clone().project(camara), b = p.clone().addScaledVector(nMundo, 0.5).project(camara);
+            const dx = (b.x - a.x) * rect.width / 2, dy = -(b.y - a.y) * rect.height / 2;
+            const largoPx = Math.hypot(dx, dy);
+            const unidadesPorPx = 2 * camara.position.distanceTo(p) * Math.tan(THREE.MathUtils.degToRad(camara.fov / 2)) / rect.height;
+            const frac = largoPx / (0.5 / unidadesPorPx);       // 0 = la normal apunta a la cámara, 1 = de costado
+
+            empujarHistorial(m);
+            controles.enabled = false;
+            trazo = { id: e.pointerId, modelo: m, pincel: pincel, x0: e.clientX, y0: e.clientY, cantidad: 0, suave: 0, pendiente: false, seMovio: false,
+                      dirX: dx / (largoPx || 1), dirY: dy / (largoPx || 1), frac: frac, unidadesPorPx: unidadesPorPx };
+            e.stopPropagation();
+            e.preventDefault();
+            pintarHerramientas();
+        }, true);
+
+        window.addEventListener("pointermove", function(e) {
+            if (!trazo || e.pointerId !== trazo.id) return;
+            const mx = e.clientX - trazo.x0, my = e.clientY - trazo.y0;
+            if (!trazo.seMovio && Math.hypot(mx, my) < 3) return;
+            trazo.seMovio = true;
+            if (trazo.frac > 0.35) {
+                // La normal se ve de costado: se sigue su dirección en pantalla (la piel acompaña al dedo).
+                trazo.cantidad = (mx * trazo.dirX + my * trazo.dirY) * trazo.unidadesPorPx / trazo.frac;
+            } else {
+                // La normal apunta a la cámara: arrastrar hacia arriba agranda, hacia abajo achica.
+                trazo.cantidad = -my * trazo.unidadesPorPx;
+            }
+            if (!trazo.pendiente) { trazo.pendiente = true; requestAnimationFrame(actualizarTrazo); }
+            e.preventDefault();
+        }, { passive: false });
+        window.addEventListener("pointerup", function(e) { if (trazo && e.pointerId === trazo.id) terminarTrazo(false); });
+        window.addEventListener("pointercancel", function(e) { if (trazo && e.pointerId === trazo.id) terminarTrazo(true); });
+
+        // ================== ARMARIO: botones para ponerse / sacarse las prendas ==================
+        // (Mini armario dentro del visor. Si el armario de la app quiere manejar las prendas, usa window.Armario3DNivan, más abajo.)
+        if (!document.getElementById("estiloVisorArmarioNivan")) {
+            const estilo = document.createElement("style");
+            estilo.id = "estiloVisorArmarioNivan";
+            estilo.textContent =
+                ".visorArmario{position:absolute;top:8px;left:8px;z-index:6;display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}" +
+                ".visorArmario span{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:rgba(255,255,255,.6);padding-left:4px}" +
+                ".visorArmario button{pointer-events:auto;font:inherit;font-size:12px;line-height:1;color:#fff;background:rgba(20,20,22,.72);border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:7px 11px;cursor:pointer;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}" +
+                ".visorArmario button[aria-pressed=true]{background:#fff;color:#111;border-color:#fff}";
+            document.head.appendChild(estilo);
+        }
+        try { if (getComputedStyle(visor).position === "static") visor.style.position = "relative"; } catch (e) {}
+        const barraArmario = document.createElement("div");
+        barraArmario.className = "visorArmario";
+        barraArmario.innerHTML = "<span>Armario</span>" + Object.keys(Cuerpo3DNivan.Ropa.PRENDAS).map(function(id) {
+            return '<button type="button" data-prenda="' + id + '"></button>';
+        }).join("");
+        visor.appendChild(barraArmario);
+
+        function pintarBotonesArmario() {
+            barraArmario.querySelectorAll("button").forEach(function(boton) {
+                const id = boton.getAttribute("data-prenda"), info = Cuerpo3DNivan.Ropa.PRENDAS[id];
+                boton.textContent = info.icono + " " + info.nombre;
+                boton.setAttribute("aria-pressed", armario.puestas[id] ? "true" : "false");
+            });
+        }
+
+        function cambiarPrenda(id, valor) {
+            if (!Object.prototype.hasOwnProperty.call(armario.puestas, id)) return false;
+            armario.puestas[id] = !!valor;
+            try { localStorage.setItem("nivanArmario3D", JSON.stringify(armario.puestas)); } catch (e) {}
+            pintarRopa();
+            pintarBotonesArmario();
+            try { window.dispatchEvent(new CustomEvent("armario3d:cambio", { detail: Object.assign({}, armario.puestas) })); } catch (e) {}
+            return true;
+        }
+
+        barraArmario.addEventListener("click", function(e) {
+            const boton = e.target.closest("button");
+            if (boton) cambiarPrenda(boton.getAttribute("data-prenda"), !armario.puestas[boton.getAttribute("data-prenda")]);
+        });
+        pintarBotonesArmario();
+
+        // Para que el armario de la app maneje las prendas: Armario3DNivan.prendas, .estaPuesta(id), .ponerse(id), .sacarse(id), .alternar(id).
+        // Cada cambio avisa con el evento "armario3d:cambio" (detail = { remera: true/false, pantalon: true/false }).
+        window.Armario3DNivan = {
+            prendas: Object.keys(Cuerpo3DNivan.Ropa.PRENDAS).map(function(id) {
+                const info = Cuerpo3DNivan.Ropa.PRENDAS[id];
+                return { id: id, nombre: info.nombre, icono: info.icono };
+            }),
+            estaPuesta: function(id) { return !!armario.puestas[id]; },
+            ponerse: function(id) { return cambiarPrenda(id, true); },
+            sacarse: function(id) { return cambiarPrenda(id, false); },
+            alternar: function(id) { return cambiarPrenda(id, !armario.puestas[id]); }
+        };
+
+        // ================== GIRO CON EL DEDO ==================
+        // Un dedo fuera del cuerpo (o en modo Girar) gira el modelo; dos dedos hacen zoom (lo maneja OrbitControls).
+        const lienzo = renderer.domElement;
+        lienzo.addEventListener("pointerdown", function(e) {
+            giro.punteros.add(e.pointerId);
+            if (giro.punteros.size > 1) { giro.arrastrando = false; return; }
+            if (e.pointerType === "mouse" && e.button !== 0) return;
+            giro.arrastrando = true;
+            giro.id = e.pointerId;
+            giro.ultimoX = e.clientX;
+            giro.ultimoT = performance.now();
+            giro.vel = 0;
+        });
+        window.addEventListener("pointermove", function(e) {
+            if (!giro.arrastrando || e.pointerId !== giro.id) return;
+            const ahora = performance.now();
+            const rad = (e.clientX - giro.ultimoX) * RAD_POR_PIXEL;
+            const v = rad / (Math.max(1, ahora - giro.ultimoT) / 1000);
+            giro.yaw += rad;
+            giro.vel = giro.vel * 0.6 + v * 0.4;
+            giro.ultimoX = e.clientX;
+            giro.ultimoT = ahora;
+        });
+        function soltarGiro(e) {
+            giro.punteros.delete(e.pointerId);
+            if (giro.arrastrando && e.pointerId === giro.id) {
+                giro.arrastrando = false;
+                // Si el dedo estaba quieto al soltar, no sigue girando; si lo soltó en movimiento, gira por inercia.
+                if (performance.now() - giro.ultimoT > 90) giro.vel = 0;
+                giro.vel = Math.max(-VEL_GIRO_MAXIMA, Math.min(VEL_GIRO_MAXIMA, giro.vel));
+            }
+        }
+        window.addEventListener("pointerup", soltarGiro);
+        window.addEventListener("pointercancel", soltarGiro);
+
+        // ================== MOVIMIENTO DE CADA CUADRO ==================
+        // Gira el modelo, lo hace respirar y mueve la ropa (con la inercia del giro y de la respiración).
+        function moverModelo(dt) {
+            if (!giro.arrastrando && giro.vel !== 0) {
+                giro.yaw += giro.vel * dt;
+                giro.vel *= Math.exp(-dt * 1.8);               // se frena sola, como una mesa giratoria
+                if (Math.abs(giro.vel) < 0.03) giro.vel = 0;
+            }
+            giro.mostrado += (giro.yaw - giro.mostrado) * (1 - Math.exp(-dt * 22));
+            if (Math.abs(giro.yaw - giro.mostrado) < 1e-5) giro.mostrado = giro.yaw;
+            const m = modeloActual;
+            if (!m) return;
+            m.grupo.rotation.y = giro.mostrado;
+
+            // Respiración y balanceo en reposo.
+            const resp = m.respiracion;
+            if (resp.sucio) Cuerpo3DNivan.Respiracion.pesos(resp, m.reposo);
+            Cuerpo3DNivan.Respiracion.avanzar(resp, dt);
+            Cuerpo3DNivan.Respiracion.aplicar(resp, m.reposo, m.posiciones);
+            for (let i = 0; i < m.piezas.length; i++) m.piezas[i].geometria.attributes.position.needsUpdate = true;
+
+            // Ropa: sigue al cuerpo (ya respirando) y le llega la inercia.
+            const normalesCuerpo = m.piezas[0].normales;
+            Object.keys(m.ropa).forEach(function(id) {
+                if (!armario.puestas[id]) return;
+                const it = m.ropa[id];
+                if (Cuerpo3DNivan.Ropa.actualizar(it.prenda, m.posiciones, normalesCuerpo, giro.mostrado, dt)) {
+                    it.malla.geometry.attributes.position.needsUpdate = true;
+                    it.malla.geometry.attributes.normal.needsUpdate = true;
+                }
+            });
+        }
+
         cuerpo3DEstado = { redibujar: redibujar };
         redibujar();
+
+        let ultimoCuadro = 0;
 
         function animar() {
 
@@ -1058,6 +1462,13 @@ async function iniciarCuerpo3D() {
             if (!bucle3DActivo) return;
 
             requestAnimationFrame(animar);
+
+            const ahora = performance.now();
+            let dt = ultimoCuadro ? (ahora - ultimoCuadro) / 1000 : 1 / 60;
+            ultimoCuadro = ahora;
+            if (dt > 0.1) dt = 1 / 60;   // volvió de otra pestaña o se trabó: no se simula un salto enorme
+
+            moverModelo(dt);
 
             controles.update();
 
@@ -1072,6 +1483,7 @@ async function iniciarCuerpo3D() {
         window.reanudarBucle3D = function() {
             if (bucle3DActivo) return;
             bucle3DActivo = true;
+            ultimoCuadro = 0;
             animar();
         };
 
@@ -1083,8 +1495,8 @@ async function iniciarCuerpo3D() {
         bucle3DActivo = true;
         animar();
 
-        // El cuerpo se ajusta mientras la persona escribe las medidas o mueve los deslizadores.
-        ["perfilBusto", "perfilCintura", "perfilCadera", "perfilAltura", "sliderMusculatura", "sliderGrasaCorporal"].forEach(function(id) {
+        // El cuerpo se ajusta cuando se mueven los deslizadores de Musculatura y Grasa (las medidas escritas son solo de referencia).
+        ["sliderMusculatura", "sliderGrasaCorporal"].forEach(function(id) {
             const campo = document.getElementById(id);
             if (campo) campo.addEventListener("input", actualizarCuerpo3D);
         });
@@ -1184,9 +1596,13 @@ function hayModalAbiertoSwipeNivan() {
 
 // Si el toque arranca dentro de algo que ya se desliza/scrollea
 // horizontalmente por su cuenta (carrusel de anuncios, galería de
-// fotos del producto, filtros de categorías), dejamos que ese
+// fotos del producto, filtros de categorías, modelo 3D y sus deslizadores), dejamos que ese
 // elemento maneje el gesto y no cambiamos de pestaña.
 function empiezaEnScrollHorizontalPropioNivan(el) {
+    // El modelo 3D (girarlo con el dedo), los deslizadores de Musculatura / Grasa y el panel de medidas
+    // usan el gesto horizontal para lo suyo: ahí nunca se cambia de pestaña.
+    if (el && el.closest && el.closest('#visor3D, .medidasEscena, .controlesCuerpo, input[type="range"]')) return true;
+
     let nodo = el;
     let saltos = 0;
 
