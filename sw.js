@@ -1,6 +1,6 @@
 // NIVAN · Service worker: la app abre rápido y muestra algo aunque no haya internet.
 // Al cambiar archivos de la app, subí el número de VERSION para que todos reciban lo nuevo.
-const VERSION = 'nivan-v118';
+const VERSION = 'nivan-v120';
 const ESTADO = 'nivan-estado';   // guarda qué cuenta está abierta en la app (no se borra al cambiar de versión)
 const BASICOS = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
@@ -18,7 +18,7 @@ async function guardarInicioSiEsNivan(r) {
 
 self.addEventListener('install', function (e) {
     e.waitUntil(caches.open(VERSION).then(function (c) {
-        return Promise.all([fetch('/index.html').then(guardarInicioSiEsNivan).catch(function () {})]
+        return Promise.all([fetch('/index.html', { cache: 'reload' }).then(guardarInicioSiEsNivan).catch(function () {})]
             .concat(BASICOS.map(function (u) { return c.add(u).catch(function () {}); })));
     }).then(function () { return self.skipWaiting(); }));
 });
@@ -34,12 +34,19 @@ self.addEventListener('fetch', function (e) {
     if (req.mode === 'navigate') {
         const esInicio = url.pathname === '/' || url.pathname === '/index.html';
         if (esInicio) {
-            // El inicio sale al instante desde lo guardado (así quien ya entró antes no espera ni ve la pantalla de
-            // "despertando" de Render) y se actualiza de fondo para la próxima vez. La primera vez, o si no hay copia, va a internet.
+            // Primero internet, así los cambios de la app se ven al abrirla. Si tarda más de 4 segundos (Render
+            // despertando), falla o responde otra cosa, sale la copia guardada.
+            const red = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(async function (r) {
+                const esNivan = r.ok && (await r.clone().text()).indexOf('manifest.webmanifest') !== -1;
+                if (esNivan) await guardarInicioSiEsNivan(r.clone());
+                return { r: r, esNivan: esNivan };
+            });
+            e.waitUntil(red.catch(function () {}));
             e.respondWith(caches.match('/index.html').then(function (guardada) {
-                const red = fetch(req).then(function (r) { guardarInicioSiEsNivan(r.clone()); return r; });
-                if (guardada) { e.waitUntil(red.catch(function () {})); return guardada; }
-                return red.catch(function () { return caches.match('/index.html'); });
+                if (!guardada) return red.then(function (x) { return x.r; });
+                const espera = new Promise(function (ok) { setTimeout(function () { ok(guardada.clone()); }, 4000); });
+                const nueva = red.then(function (x) { return x.esNivan ? x.r : guardada.clone(); }).catch(function () { return guardada.clone(); });
+                return Promise.race([nueva, espera]);
             }));
             return;
         }
